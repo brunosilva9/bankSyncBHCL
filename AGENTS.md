@@ -240,6 +240,13 @@ la primera casilla libre es la siguiente tarea.
 
 ### Hecho
 
+- **BancoEstado: orden dentro del día según el saldo de cada movimiento.** La consolidada N° 043 cubría un solo día y
+      terminaba en $0; la N° 044 trajo después la comisión de mantención con fecha de ese día. Por orden de llegada quedaba
+      antes que lo de la 043 (incluso con el mismo `seq`), así que el día cerraba en $0 en vez de negativo y el *Diario*
+      marcaba las dos cartolas con ⇄. `orderByBankBalance` (`importer.ts`) reordena cada día cuyos saldos forman una
+      cadena completa (`chainByBalance`, que prefiere el orden actual si hay empate); corre en cada carga de BancoEstado y
+      en `migrate`. Tests en `server/test/bancoestado.test.ts`.
+
 - **Avisos de "no calza" por cobros que el banco registra después de la descarga.** Banco de Chile registra de noche, con
       la fecha del día, los traspasos con la línea y los intereses de sobregiro; la cartola de la tarde ya traía pagos
       fechados al día hábil siguiente, así que la app los ordenaba antes de su ancla y esa cartola "no calzaba" (11 avisos

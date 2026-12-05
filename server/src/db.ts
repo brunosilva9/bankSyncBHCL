@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import Database from 'better-sqlite3-multiple-ciphers';
-import { mergeRenamedLineMoves } from './domain/importer.js';
+import { mergeRenamedLineMoves, orderByBankBalance } from './domain/importer.js';
 import { backfillFirstSeen } from './domain/seen.js';
 
 export type DB = Database.Database;
@@ -234,6 +234,8 @@ function migrate(db: DB) {
   }
   // Amortizaciones de la línea cargadas dos veces por un cambio de redacción del banco (ver matchingDescription en importer.ts).
   db.transaction(() => mergeRenamedLineMoves(db))();
+  // BancoEstado: el orden dentro del día según el saldo que da el banco en cada movimiento (ver orderByBankBalance).
+  db.transaction(() => orderByBankBalance(db))();
   // Antes de las cuentas por usuario, los usuarios vivían en esta misma base y report_notes los
   // referenciaba: con un usuario de usuarios.db fallaría la clave foránea. SQLite no permite quitarla,
   // así que se rehace la tabla (con sus datos). Las tablas users y sessions viejas quedan sin uso.

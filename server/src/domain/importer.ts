@@ -289,7 +289,10 @@ export function importCartola(db: DB, parsed: ParsedCartola, filename: string, u
     }
 
     db.prepare('UPDATE imports SET inserted = ?, anchor_movement_id = ? WHERE id = ?').run(inserted, anchorId, importId);
-    if (parsed.statement) provisionalFirst(db, account.id);
+    if (parsed.statement) {
+      provisionalFirst(db, account.id);
+      orderByBankBalance(db, account.id);
+    }
     carryOver(db, stash, fresh);
 
     recategorize(db);
@@ -406,6 +409,66 @@ function provisionalFirst(db: DB, accountId: number) {
 }
 
 const effect = (m: { amount: number; direction: 'C' | 'A' }) => (m.direction === 'A' ? m.amount : -m.amount);
+
+type Chained = { id: number; date: string; seq: number; amount: number; direction: 'C' | 'A'; balance_after: number | null };
+
+/**
+ * BancoEstado da el saldo después de cada movimiento, y con él se sabe el orden real dentro del día aunque el día venga
+ * repartido en dos cartolas. Pasa con las consolidadas: una cubría solo un día y terminaba en $0, y la siguiente trajo
+ * después una comisión con fecha de ese mismo día. Por orden de llegada la comisión quedaba antes que lo de la primera,
+ * así que el saldo final del día salía $0 en vez de negativo, y el Diario marcaba las dos cartolas.
+ *
+ * Solo se reordena un día si sus saldos forman una cadena completa (cada movimiento parte del saldo del anterior); si no,
+ * queda como estaba. Corre en cada carga de BancoEstado y al abrir la base, para arreglar lo ya cargado.
+ */
+export function orderByBankBalance(db: DB, accountId?: number): number {
+  const accounts = db
+    .prepare(`SELECT id FROM accounts WHERE bank = 'BancoEstado' ${accountId ? 'AND id = ?' : ''}`)
+    .all(...(accountId ? [accountId] : [])) as Array<{ id: number }>;
+  const rowsOf = db.prepare('SELECT id, date, seq, amount, direction, balance_after FROM movements WHERE account_id = ? ORDER BY date ASC, seq DESC, id ASC');
+  const setSeq = db.prepare('UPDATE movements SET seq = ? WHERE id = ?');
+  let changed = 0;
+  for (const a of accounts) {
+    const days = new Map<string, Chained[]>();
+    for (const m of rowsOf.all(a.id) as Chained[]) days.set(m.date, [...(days.get(m.date) ?? []), m]);
+    // Saldo al cierre del día anterior: el primer movimiento del día parte de él.
+    let closing: number | null = null;
+    for (const day of days.values()) {
+      const ordered: Chained[] | null = day.length > 1 && day.every((m) => m.balance_after !== null) ? chainByBalance(day, closing) : null;
+      // seq 0 = el más reciente del día.
+      ordered?.forEach((m, i) => {
+        const seq = ordered.length - 1 - i;
+        if (m.seq !== seq) {
+          setSeq.run(seq, m.id);
+          changed++;
+        }
+      });
+      closing = (ordered ?? day).at(-1)!.balance_after;
+    }
+  }
+  return changed;
+}
+
+/**
+ * Los movimientos del día en el orden en que cada uno parte del saldo del anterior, prefiriendo el orden actual cuando
+ * hay más de una posibilidad (un saldo que vuelve a un valor que ya tuvo). null si no hay cadena completa.
+ */
+function chainByBalance(day: Chained[], start: number | null): Chained[] | null {
+  const before = (m: Chained) => m.balance_after! - effect(m);
+  let steps = 0;
+  const walk = (left: Chained[], current: number | null): Chained[] | null => {
+    if (left.length === 0) return [];
+    if (++steps > 10_000) return null;
+    for (let i = 0; i < left.length; i++) {
+      if (current !== null && before(left[i]) !== current) continue;
+      const rest = walk([...left.slice(0, i), ...left.slice(i + 1)], left[i].balance_after);
+      if (rest) return [left[i], ...rest];
+    }
+    return null;
+  };
+  // Si el día anterior no calza con ninguno (p. ej. falta una cartola entre medio), basta con que el día calce solo.
+  return (start === null ? null : walk(day, start)) ?? walk(day, null);
+}
 
 /**
  * La cartola .txt no trae saldo por movimiento, solo el saldo contable al momento de descargarla.

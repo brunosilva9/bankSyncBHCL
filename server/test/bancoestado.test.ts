@@ -2,7 +2,8 @@ import ExcelJS from 'exceljs';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { DB } from '../src/db.js';
 import { recategorize } from '../src/domain/categorize.js';
-import { importCartola } from '../src/domain/importer.js';
+import { hitosOf } from '../src/domain/daily.js';
+import { importCartola, orderByBankBalance } from '../src/domain/importer.js';
 import { buildReport } from '../src/domain/report.js';
 import { backfillFirstSeen } from '../src/domain/seen.js';
 import type { ParsedCartola } from '../src/parser/cartola.js';
@@ -239,6 +240,62 @@ describe('BancoEstado', () => {
     importCartola(db, await parseStatementFile(await consolidated40()), 'c40-bis.xlsx', null);
     const kinds = db.prepare("SELECT kind FROM movements WHERE description LIKE 'Transferencia%' ORDER BY description").all();
     expect(kinds).toEqual([{ kind: 'transfer_out' }, { kind: 'transfer_in' }, { kind: 'transfer_in' }]);
+  });
+
+  describe('un día repartido en dos consolidadas', () => {
+    // La N° 043 cubre solo el 02/11 y termina en $0. La N° 044 trae después una comisión con fecha del mismo 02/11: según
+    // el saldo de cada fila, se cobró después de lo de la 043.
+    const n043 = () =>
+      bancoEstadoXlsx(
+        'consolidated',
+        [
+          { date: '02/11/2026', op: '0000002', desc: 'Transferencia otro banco a rut 11111111-1', out: 5000, inn: 0, balance: 0 },
+          { date: '02/11/2026', op: '0000001', desc: 'Transferencia otro banco de rut 33333333-3 sociedad cliente grande limitada', out: 0, inn: 5000, balance: 5000 },
+        ],
+        { 'N° Cuenta Corriente': BE_ACCOUNT, 'Fecha Inicio': '02/11/2026', 'Fecha Final': '02/11/2026', 'N° Cartola': '043', 'Saldo Inicial': '$0', 'Saldo Final': '$0' },
+        '02/11/2026-10:00',
+      );
+    const n044 = () =>
+      bancoEstadoXlsx(
+        'consolidated',
+        [
+          { date: '04/11/2026', op: '0000004', desc: 'Transferencia otro banco de rut 33333333-3 sociedad cliente grande limitada', out: 0, inn: 400, balance: 100 },
+          { date: '02/11/2026', op: '0000003', desc: 'Comision por mantencion de cta cte', out: 300, inn: 0, balance: -300 },
+        ],
+        { 'N° Cuenta Corriente': BE_ACCOUNT, 'Fecha Inicio': '02/11/2026', 'Fecha Final': '04/11/2026', 'N° Cartola': '044', 'Saldo Inicial': '$0', 'Saldo Final': '$100' },
+        '20/11/2026-17:00',
+      );
+    const closing = (day: string) => buildReport(db, { from: day, to: day, dates: 'banco' }).accounts[0].closing;
+    // Del más antiguo al más reciente.
+    const order = () =>
+      (db.prepare("SELECT direction, amount FROM movements WHERE date = '2026-11-02' ORDER BY seq DESC").all() as Array<{ direction: string; amount: number }>).map(
+        (r) => `${r.direction}${r.amount}`,
+      );
+
+    it('el orden del día sale del saldo de cada movimiento: el día cierra negativo y las dos cartolas cuadran', async () => {
+      importCartola(db, await parseStatementFile(await n043()), '043.xlsx', null);
+      importCartola(db, await parseStatementFile(await n044()), '044.xlsx', null);
+      expect(order()).toEqual(['A5000', 'C5000', 'C300']);
+      expect(closing('2026-11-02')).toBe(-300);
+      expect(closing('2026-11-03')).toBe(-300);
+      expect(hitosOf(db).map((h) => [h.diff, h.pair])).toEqual([
+        [null, null],
+        [0, null],
+      ]);
+    });
+
+    it('arregla el orden de lo que ya estaba cargado', async () => {
+      importCartola(db, await parseStatementFile(await n043()), '043.xlsx', null);
+      importCartola(db, await parseStatementFile(await n044()), '044.xlsx', null);
+      // Como lo dejaba la versión anterior: la comisión, lo más antiguo del día.
+      db.prepare("UPDATE movements SET seq = 9 WHERE amount = 300").run();
+      expect(closing('2026-11-02')).toBe(0);
+      expect(orderByBankBalance(db)).toBeGreaterThan(0);
+      expect(order()).toEqual(['A5000', 'C5000', 'C300']);
+      expect(closing('2026-11-02')).toBe(-300);
+      // Ya en orden, no cambia nada.
+      expect(orderByBankBalance(db)).toBe(0);
+    });
   });
 
   it('rechaza el .xls antiguo de Banco de Chile', async () => {
