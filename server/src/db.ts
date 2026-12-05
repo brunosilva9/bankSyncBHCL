@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import Database from 'better-sqlite3-multiple-ciphers';
+import { mergeRenamedLineMoves } from './domain/importer.js';
 import { backfillFirstSeen } from './domain/seen.js';
 
 export type DB = Database.Database;
@@ -231,6 +232,8 @@ function migrate(db: DB) {
   if (added.has('movements.real_date') || db.prepare('SELECT 1 FROM movements WHERE real_date IS NULL LIMIT 1').get()) {
     db.transaction(() => backfillFirstSeen(db))();
   }
+  // Amortizaciones de la línea cargadas dos veces por un cambio de redacción del banco (ver matchingDescription en importer.ts).
+  db.transaction(() => mergeRenamedLineMoves(db))();
   // Antes de las cuentas por usuario, los usuarios vivían en esta misma base y report_notes los
   // referenciaba: con un usuario de usuarios.db fallaría la clave foránea. SQLite no permite quitarla,
   // así que se rehace la tabla (con sus datos). Las tablas users y sessions viejas quedan sin uso.

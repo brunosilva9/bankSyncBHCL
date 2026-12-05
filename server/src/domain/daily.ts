@@ -7,6 +7,7 @@ import type { DB } from '../db.js';
 import { addDays, chileDay, daysBetween } from '../time.js';
 import { usedDelta } from './creditLine.js';
 import { buildReport, dayColumn, type AccountSummary, type DateMode, type Report } from './report.js';
+import { appearedAfterDownload } from './seen.js';
 
 export interface Hito {
   importId: number;
@@ -29,7 +30,10 @@ export interface Hito {
    * traía movimientos o si eran provisorios que otra cartola ya reemplazó.
    */
   anchor: { id: number; date: string; realDate: string } | null;
-  /** Saldo según los movimientos cargados, justo después del ancla. */
+  /**
+   * Saldo según los movimientos cargados, justo después del ancla, sin lo que el banco agregó después de la descarga
+   * (ver appearedAfterDownload en domain/seen.ts).
+   */
   computed: number | null;
   /** Saldo del banco − saldo calculado. En Banco de Chile el saldo se reconstruye desde la cartola más reciente. */
   check: number | null;
@@ -37,7 +41,8 @@ export interface Hito {
   previous: { importId: number; day: string; balance: number } | null;
   /** Desde la cartola anterior: cuánto cambió el saldo según el banco… */
   bankChange: number | null;
-  /** …cuánto suman los movimientos cargados entre medio, y cuántos son. */
+  /** …cuánto suman los movimientos cargados entre medio, y cuántos son. Lo que el banco agregó después de una descarga
+   *  con fecha anterior cuenta en el tramo en que apareció. */
   movementsChange: number | null;
   movementsBetween: number | null;
   /** Lo que los movimientos no explican: bankChange − movementsChange. 0 = cuadra. */
@@ -45,7 +50,8 @@ export interface Hito {
   /**
    * Otra cartola de la cuenta con la diferencia contraria. Pasa cuando un movimiento quedó en un tramo
    * distinto del que el banco tenía en su saldo, p. ej. uno que el banco agregó después con fecha anterior
-   * (tardío): descuadra el tramo de su fecha y el tramo en que apareció. Juntas cuadran: no falta plata.
+   * (tardío) en una cartola sin hora de descarga o fechado antes de su rango: descuadra el tramo de su fecha y el
+   * tramo en que apareció. Juntas cuadran: no falta plata.
    */
   pair: { importId: number; day: string } | null;
 }
@@ -78,6 +84,10 @@ export function hitosOf(db: DB, accountIds?: number[]): Hito[] {
   // Orden cronológico: por fecha y, dentro del día, del más antiguo (seq mayor) al más reciente (seq 0).
   const movementsOf = db.prepare('SELECT id, date, real_date, amount, direction, balance_after FROM movements WHERE account_id = ? ORDER BY date ASC, seq DESC');
 
+  // Lo que el banco agregó después de cada descarga no estaba en su saldo: cuenta en el tramo en que apareció.
+  const later = appearedAfterDownload(db);
+  const lateOf = (importId: number) => later.get(importId) ?? { amount: 0, count: 0 };
+
   const hitos: Hito[] = [];
   for (const a of accounts) {
     const movements = movementsOf.all(a.id) as MovementRow[];
@@ -98,13 +108,17 @@ export function hitosOf(db: DB, accountIds?: number[]): Hito[] {
       .sort((x, y) => x.at - y.at || x.r.balance_date.localeCompare(y.r.balance_date) || x.r.id - y.r.id);
     const previousOf = new Map(anchored.map((x, i) => [x.r.id, i > 0 ? anchored[i - 1] : null]));
 
+    // Lo que sumaban y cuántos eran los movimientos que el banco tenía en el saldo de cada cartola.
+    const summed = (x: { r: ImportRow; at: number }) => running[x.at] - lateOf(x.r.id).amount;
+    const counted = (x: { r: ImportRow; at: number }) => x.at - lateOf(x.r.id).count;
+
     const mine = new Map<number, Hito>();
     for (const { r, at } of rows) {
       const anchor = at === undefined ? null : movements[at];
       const prev = previousOf.get(r.id) ?? null;
-      const computed = anchor?.balance_after ?? null;
+      const computed = anchor?.balance_after == null ? null : anchor.balance_after - lateOf(r.id).amount;
       const bankChange = at !== undefined && prev ? r.balance - prev.r.balance : null;
-      const movementsChange = at !== undefined && prev ? running[at] - running[prev.at] : null;
+      const movementsChange = at !== undefined && prev ? summed({ r, at }) - summed(prev) : null;
       mine.set(r.id, {
         importId: r.id,
         accountId: a.id,
@@ -122,7 +136,7 @@ export function hitosOf(db: DB, accountIds?: number[]): Hito[] {
         previous: prev ? { importId: prev.r.id, day: prev.r.balance_date, balance: prev.r.balance } : null,
         bankChange,
         movementsChange,
-        movementsBetween: at !== undefined && prev ? at - prev.at : null,
+        movementsBetween: at !== undefined && prev ? counted({ r, at }) - counted(prev) : null,
         diff: bankChange !== null && movementsChange !== null ? bankChange - movementsChange : null,
         pair: null,
       });
@@ -317,10 +331,14 @@ export interface DetailMovement {
   kind: string;
   counterparty: string | null;
   payee_name: string | null;
+  /** La categoría y el comentario, con su origen, para editarlos desde el Diario como en Movimientos. */
+  category_id: number | null;
+  category_source: 'auto' | 'rule' | 'manual' | null;
   category_name: string | null;
   category_color: string | null;
   system_key: string | null;
   label: string | null;
+  label_source: 'rule' | 'manual' | null;
   balance_after: number | null;
   provisional: number;
   /** N° de nómina de Pago Fácil dentro del día (importer.ts, recomputePayrollBatches); null si no es nómina. */
@@ -375,7 +393,8 @@ export function dayDetail(db: DB, day: string, accountIds?: number[], dates: Dat
   const hitos = hitosOf(db, accountIds).filter((h) => h.day === day);
   const select = `
     SELECT m.id, m.date, m.seq, m.amount, m.direction, m.description, m.kind, m.counterparty, p.name AS payee_name,
-           c.name AS category_name, c.color AS category_color, c.system_key, m.label, m.balance_after, m.provisional,
+           m.category_id, m.category_source, c.name AS category_name, c.color AS category_color, c.system_key,
+           m.label, m.label_source, m.balance_after, m.provisional,
            m.payroll_batch, m.first_seen_day, m.first_seen_at, m.real_date, m.real_date_source
     FROM movements m
     LEFT JOIN categories c ON c.id = m.category_id

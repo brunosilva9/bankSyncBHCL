@@ -87,10 +87,13 @@ const detail: DayDetailResponse = {
             kind: 'transfer_in',
             counterparty: 'Cliente Tres',
             payee_name: null,
+            category_id: 1,
+            category_source: 'auto',
             category_name: 'Ventas e ingresos',
             category_color: '#16a34a',
             system_key: null,
             label: null,
+            label_source: null,
             balance_after: 2000,
             provisional: 0,
             payroll_batch: null,
@@ -116,10 +119,17 @@ const detail: DayDetailResponse = {
   },
 };
 
+const categories = [
+  { id: 1, name: 'Ventas e ingresos', color: '#16a34a', system_key: null, sort: 1 },
+  { id: 2, name: 'Sueldos', color: '#64748b', system_key: 'payroll', sort: 2 },
+  { id: 3, name: 'Arriendo', color: '#9333ea', system_key: null, sort: 3 },
+];
+
 const reply = (body: unknown) => ({ ok: true, status: 200, json: async () => body });
-const api = async (url: string) => {
+const api = async (url: string, _init?: RequestInit) => {
   if (url.startsWith('/api/daily/2026-11-14')) return reply(detail);
   if (url.startsWith('/api/daily?')) return reply(daily);
+  if (url === '/api/categories') return reply(categories);
   if (url === '/api/accounts') return reply([{ id: 1, name: 'Cuenta Prueba', kind: 'cuenta_corriente' }]);
   return reply([]);
 };
@@ -192,7 +202,7 @@ describe('DailyPage', () => {
     expect(screen.getByRole('columnheader', { name: 'Al cierre' })).toBeInTheDocument();
     expect(screen.getByText(/Al cerrar faltaban cartolas: Cuenta Prueba \(la última era del 12\/11\/2026\)/)).toBeInTheDocument();
     expect(toggle).toHaveAttribute('aria-expanded', 'true');
-  });
+  }, 15_000); // el día abierto, con sus campos, tarda en jsdom: con el equipo cargado pasaba de los 5 s
 
   it('copia el día de una cuenta: saldo inicial con su fecha, los movimientos y el saldo final con su fecha', async () => {
     const writeText = stubClipboard();
@@ -255,10 +265,13 @@ describe('DailyPage', () => {
         kind: 'payroll',
         counterparty: null,
         payee_name: name,
+        category_id: 2,
+        category_source: 'auto',
         category_name: 'Sueldos',
         category_color: '#64748b',
         system_key: null,
         label: 'Sueldos noviembre',
+        label_source: 'manual',
         balance_after,
         provisional: 0,
         payroll_batch: 1,
@@ -282,8 +295,43 @@ describe('DailyPage', () => {
     expect(screen.queryByText(/Trabajador Uno/)).not.toBeInTheDocument();
     fireEvent.click(batch);
     expect(batch).toHaveAttribute('aria-expanded', 'true');
+    await waitFor(() => expect(screen.getAllByRole('option', { name: 'Arriendo' }).length).toBeGreaterThan(0));
     expect(screen.getByText(/Trabajador Uno · Pago Fácil Bch/)).toBeInTheDocument();
     expect(screen.getByText(/Trabajador Dos · Pago Fácil Bch/)).toBeInTheDocument();
+
+    // El comentario y la categoría de la nómina van a todos sus pagos.
+    const line = batch.closest('li')!;
+    expect(line.querySelector('input')).toHaveValue('Sueldos noviembre');
+    fireEvent.change(line.querySelector('select')!, { target: { value: '3' } });
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/movements/bulk', expect.objectContaining({ method: 'POST' })));
+    const [, init] = fetchMock.mock.calls.find(([url]) => url === '/api/movements/bulk')!;
+    expect(JSON.parse(String(init!.body))).toEqual({ ids: [10, 11], categoryId: 3 });
+  });
+
+  it('en el día abierto se editan el comentario y la categoría, en su propia columna; se ve al instante y se recarga', async () => {
+    render(
+      <DataProvider>
+        <DailyPage params={{ from: '2026-11-13', to: '2026-11-15' }} />
+      </DataProvider>,
+    );
+    fireEvent.click(await screen.findByRole('button', { name: /14\/11\/2026/ }));
+    const item = (await screen.findByText('Traspaso De: Cliente Tres')).closest('li')!;
+    await waitFor(() => expect(within(item).getByRole('option', { name: 'Arriendo' })).toBeInTheDocument());
+    const daysLoaded = fetchMock.mock.calls.filter(([url]) => String(url).startsWith('/api/daily?')).length;
+
+    const comment = within(item).getByPlaceholderText('Comentario');
+    fireEvent.change(comment, { target: { value: 'Factura 15' } });
+    fireEvent.blur(comment);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/movements/9', expect.objectContaining({ method: 'PATCH' })));
+    const [, init] = fetchMock.mock.calls.find(([url]) => url === '/api/movements/9')!;
+    expect(JSON.parse(String(init!.body))).toEqual({ label: 'Factura 15' });
+
+    const category = item.querySelector('select')!;
+    expect(category).toHaveValue('1');
+    fireEvent.change(category, { target: { value: '3' } });
+    expect(category).toHaveValue('3');
+    // Después se recarga la lista de días: pasar algo a Traspaso interno cambia lo que entró y salió.
+    await waitFor(() => expect(fetchMock.mock.calls.filter(([url]) => String(url).startsWith('/api/daily?')).length).toBeGreaterThan(daysLoaded));
   });
 
   it('por fecha real (por defecto): lo de la noche cuenta en su día, con su fecha del banco; lo ya contado se ve aparte', async () => {

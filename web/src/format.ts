@@ -51,9 +51,10 @@ export interface DateRange {
   to: string;
 }
 
-export type PresetKey = 'friday' | 'week' | 'month' | 'lastMonth' | 'last30';
+export type PresetKey = 'today' | 'friday' | 'week' | 'month' | 'lastMonth' | 'last30';
 
 export const PRESETS: Array<{ key: PresetKey; label: string }> = [
+  { key: 'today', label: 'Hoy' },
   { key: 'friday', label: 'Desde el viernes' },
   { key: 'week', label: 'Esta semana' },
   { key: 'month', label: 'Este mes' },
@@ -64,6 +65,7 @@ export const PRESETS: Array<{ key: PresetKey; label: string }> = [
 /**
  * Rango para cada atajo. "Hasta" incluye una semana a futuro porque el banco fecha al próximo día
  * hábil lo que se hace en fin de semana o feriado (un traspaso del domingo aparece con fecha del martes).
+ * "Hoy" es solo hoy: por fecha real, lo de siempre, ya trae lo que el banco fechó después.
  */
 export function presetRange(key: PresetKey, today = new Date()): DateRange {
   const t = new Date(today.getFullYear(), today.getMonth(), today.getDate());
@@ -71,6 +73,8 @@ export function presetRange(key: PresetKey, today = new Date()): DateRange {
   ahead.setDate(t.getDate() + 7);
   const to = toIso(ahead);
   switch (key) {
+    case 'today':
+      return { from: toIso(t), to: toIso(t) };
     case 'friday': {
       const back = (t.getDay() - 5 + 7) % 7; // 0 si hoy es viernes
       const f = new Date(t);

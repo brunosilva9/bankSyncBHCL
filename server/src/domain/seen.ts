@@ -64,6 +64,40 @@ export function seenStatements(db: DB) {
   };
 }
 
+/**
+ * Banco de Chile: por cada cartola, lo que el banco registró después de descargarla con una fecha que la app ordena
+ * antes de su movimiento más reciente (el ancla), y que por eso no estaba en su saldo. Pasa con los traspasos con la
+ * línea de crédito y los intereses de sobregiro, que el banco registra de noche con la fecha del día, cuando la cartola
+ * de la tarde ya traía pagos fechados al día hábil siguiente. Sin descontarlos, esa cartola "no calza" aunque no falte
+ * nada.
+ *
+ * Solo cuenta lo fechado dentro del rango de la cartola: lo de antes pudo existir y no venir solo por estar fuera de él.
+ * Si no se sabe la hora de descarga, solo cuenta lo que apareció un día posterior.
+ *
+ * La primera vez que se vio puede ser posterior a la real: en las bases de antes, un giro de la línea que el banco
+ * renombró quedó con la de la cartola que trajo el nombre final (ver backfillFirstSeen). Por eso decide el saldo: solo
+ * se descuenta si con eso la cartola calza exacto.
+ */
+export function appearedAfterDownload(db: DB, accountId?: number): Map<number, { amount: number; count: number }> {
+  const effect = "CASE o.direction WHEN 'A' THEN o.amount ELSE -o.amount END";
+  const rows = db
+    .prepare(
+      `SELECT i.id, SUM(${effect}) AS amount, COUNT(*) AS count
+       FROM imports i
+       JOIN accounts a ON a.id = i.account_id AND a.bank != 'BancoEstado'
+       JOIN movements m ON m.id = i.anchor_movement_id
+       JOIN movements o ON o.account_id = i.account_id AND o.id != m.id
+         AND (o.date < m.date OR (o.date = m.date AND o.seq > m.seq))
+         AND o.date >= i.from_date
+         AND (o.first_seen_day > i.balance_date OR (o.first_seen_day = i.balance_date AND o.first_seen_at > i.observed_at))
+       ${accountId ? 'WHERE i.account_id = ?' : ''}
+       GROUP BY i.id
+       HAVING SUM(${effect}) != 0 AND m.balance_after - SUM(${effect}) = i.balance`,
+    )
+    .all(...(accountId ? [accountId] : [])) as Array<{ id: number; amount: number; count: number }>;
+  return new Map(rows.map((r) => [r.id, { amount: r.amount, count: r.count }]));
+}
+
 /** Sábado o domingo. */
 const isWeekend = (day: string) => [0, 6].includes(new Date(`${day}T12:00:00Z`).getUTCDay());
 

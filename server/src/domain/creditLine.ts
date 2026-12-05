@@ -72,11 +72,17 @@ export interface CreditLineImportResult {
   accountId: number;
   accountName: string;
   lineNumber: string;
+  /** Lo usado con que sigue la app: el de la cartola si calibró, si no el que ya calculaba. */
   used: number;
   available: number | null;
   previousUsed: number | null;
+  /** false si la cartola no se usó para calibrar (ver `calibrateFromLineCartola`). */
+  calibrated: boolean;
   warnings: string[];
 }
+
+const money = (n: number) => `$${n.toLocaleString('es-CL')}`;
+const dmy = (d: string) => d.split('-').reverse().join('/');
 
 /**
  * Usa la cartola de la línea para calibrar (no se cargan sus movimientos: son los mismos de la cuenta
@@ -115,7 +121,16 @@ export function calibrateFromLineCartola(db: DB, parsed: ParsedCartola, filename
     const previousUsed = usedAfter(db, snapshot.anchor_movement_id);
     const overdraft = Math.max(0, -snapshot.balance);
     const used = Math.max(0, -parsed.balance - overdraft);
-    setAnchor(db, account.id, used, snapshot.anchor_movement_id);
+    // De noche (o el fin de semana) la cuenta corriente puede quedar sobregirada por pagos que el banco ya fechó para
+    // otro día, antes de que la línea los cubra con un giro. Con eso pendiente, la cartola de la línea no siempre cuenta
+    // todo el sobregiro: una así dejó lo usado más bajo de lo real, y al recalibrar cambió el disponible de todos los días
+    // anteriores, también el de los ya enviados. Si ya hay calibración, una cartola así no la mueve: solo se avisa la
+    // diferencia. Otras así sí cuadraron, pero saltarlas no cuesta nada: la siguiente bajada sin nada pendiente calibra.
+    const anchor = db.prepare('SELECT date FROM movements WHERE id = ?').get(snapshot.anchor_movement_id) as { date: string };
+    const pending = overdraft > 0 && anchor.date > parsed.balanceDate;
+    const calibrated = !pending || previousUsed === null;
+    if (calibrated) setAnchor(db, account.id, used, snapshot.anchor_movement_id);
+    const inEffect = calibrated ? used : previousUsed!;
 
     db.prepare(
       `INSERT INTO imports (account_id, filename, balance_date, balance, from_date, to_date, movements_in_file, inserted, user_id, kind)
@@ -123,8 +138,15 @@ export function calibrateFromLineCartola(db: DB, parsed: ParsedCartola, filename
     ).run(account.id, filename, parsed.balanceDate, parsed.balance, parsed.fromDate, parsed.toDate, parsed.movements.length, userId);
 
     const warnings: string[] = [];
-    if (previousUsed !== null && previousUsed !== used) {
-      warnings.push(`El uso calculado de la línea era ${previousUsed} y según esta cartola es ${used}; se recalibró.`);
+    const why = `al bajarla, la cuenta corriente estaba sobregirada en ${money(overdraft)} por movimientos que el banco fechó después del ${dmy(parsed.balanceDate)}`;
+    const retry = 'baja las dos cartolas cuando no haya movimientos fechados para otro día';
+    if (!calibrated) {
+      const says = used === previousUsed ? `coincide con lo que calcula la app (${money(used)})` : `diría que lo usado es ${money(used)}; la app sigue con ${money(previousUsed!)}`;
+      warnings.push(`No se usó para calibrar: ${why}, y así la cartola de la línea no siempre cuadra. Esta cartola ${says}. Para recalibrar, ${retry}.`);
+    } else if (pending) {
+      warnings.push(`Es la primera calibración y se usó igual, pero ${why}. Si el disponible no cuadra con el banco, ${retry}.`);
+    } else if (previousUsed !== null && previousUsed !== used) {
+      warnings.push(`El uso calculado de la línea era ${money(previousUsed)} y según esta cartola es ${money(used)}; se recalibró.`);
     }
     if (!account.credit_limit) warnings.push('Falta definir el cupo de la línea en Configuración → Cuentas para calcular el disponible.');
 
@@ -133,9 +155,10 @@ export function calibrateFromLineCartola(db: DB, parsed: ParsedCartola, filename
       accountId: account.id,
       accountName: account.name,
       lineNumber: formatAccountNumber(parsed.accountNumber),
-      used,
-      available: account.credit_limit ? account.credit_limit - used : null,
+      used: inEffect,
+      available: account.credit_limit ? account.credit_limit - inEffect : null,
       previousUsed,
+      calibrated,
       warnings,
     };
   })();

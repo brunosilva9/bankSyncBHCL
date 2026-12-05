@@ -34,7 +34,7 @@ for (const file of files) {
   }
   if (isCreditLineCartola(parsed)) {
     const c = calibrateFromLineCartola(db, parsed, path.basename(file), user.id);
-    console.log(`${path.basename(file)} -> línea de crédito de ${c.accountName}: usado ${c.used}, disponible ${c.available ?? '(falta el cupo)'}`);
+    console.log(`${path.basename(file)} -> línea de crédito de ${c.accountName}: usado ${c.used}, disponible ${c.available ?? '(falta el cupo)'}${c.calibrated ? '' : ' (sin recalibrar)'}`);
     c.warnings.forEach((w) => console.warn(`  ⚠ ${w}`));
     continue;
   }

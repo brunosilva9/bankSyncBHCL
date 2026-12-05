@@ -44,7 +44,7 @@ describe('hitos (saldo de cada cartola)', () => {
     expect(hitosOf(db).map((h) => h.check)).toEqual([-300, -300, 0]);
   });
 
-  it('un movimiento que el banco agregó después con fecha anterior descuadra dos tramos al revés, y se marcan juntos', () => {
+  it('un movimiento que el banco agregó después con fecha anterior cuenta en el tramo en que apareció', () => {
     const other = testDb();
     load(other, cartola(ACC_A, '2026-11-09', 1300, [{ date: '2026-11-09', amount: 1300, type: 'A', desc: 'Traspaso De: Cliente Uno' }]), 'z.txt');
     load(other, c10, 'a.txt');
@@ -60,7 +60,27 @@ describe('hitos (saldo de cada cartola)', () => {
       'b.txt',
     );
     const [z, a, b] = hitosOf(other);
-    expect(a).toMatchObject({ diff: 200, pair: { importId: b.importId, day: '2026-11-12' } });
+    expect(a).toMatchObject({ check: 0, bankChange: -300, movementsChange: -300, movementsBetween: 1, diff: 0, pair: null });
+    expect(b).toMatchObject({ check: 0, bankChange: 300, movementsChange: 300, movementsBetween: 2, diff: 0, pair: null });
+    expect(z.pair).toBeNull();
+  });
+
+  it('sin hora de descarga, lo agregado más tarde el mismo día descuadra dos tramos al revés, y se marcan juntos', () => {
+    const other = testDb();
+    load(other, cartola(ACC_A, '2026-11-09', 1300, [{ date: '2026-11-09', amount: 1300, type: 'A', desc: 'Traspaso De: Cliente Uno' }]), 'z.txt');
+    load(other, c10, 'a.txt');
+    // Otra cartola del 10, bajada más tarde y subida otro día: trae un cargo de 200 con fecha del 9.
+    load(
+      other,
+      cartola(ACC_A, '2026-11-10', 800, [
+        { date: '2026-11-10', amount: 300, type: 'C', desc: 'Pago: Proveedor Uno' },
+        { date: '2026-11-09', amount: 200, type: 'C', desc: 'Pago: Cobro Tardio' },
+        { date: '2026-11-09', amount: 1300, type: 'A', desc: 'Traspaso De: Cliente Uno' },
+      ]),
+      'b.txt',
+    );
+    const [z, a, b] = hitosOf(other);
+    expect(a).toMatchObject({ diff: 200, pair: { importId: b.importId, day: '2026-11-10' } });
     expect(b).toMatchObject({ diff: -200, pair: { importId: a.importId, day: '2026-11-10' } });
     expect(z.pair).toBeNull();
     // En el ejemplo de arriba el hueco no se compensa: faltan de verdad 300.

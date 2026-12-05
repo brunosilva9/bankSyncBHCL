@@ -65,10 +65,10 @@ const options: DayCardOptions = { scope: 'Todas las cuentas', multi: true, categ
 const measure: Measure = (text) => text.length * 4;
 
 describe('la foto de un día', () => {
-  it('encabezado, una fila por movimiento con su categoría y el saldo que deja, y el saldo con que terminó', () => {
+  it('encabezado, una fila por movimiento con su comentario, su categoría y el saldo que deja, y el saldo con que terminó', () => {
     const { svg, width, height } = dayCardSvg(day, options, measure);
-    // Encabezado, títulos, saldo inicial y 3 movimientos, y el pie.
-    expect([width, height]).toEqual([864, 74 + 26 + 26 * 4 + 26 + 20]);
+    // Encabezado, títulos, saldo inicial y 3 movimientos, y el pie. Ese día no entró nada: sin columna Entró.
+    expect([width, height]).toEqual([20 + 150 + 250 + 170 + 140 + 90 + 104 + 20, 74 + 26 + 26 * 4 + 26 + 20]);
     const doc = new DOMParser().parseFromString(svg, 'image/svg+xml');
     expect(doc.querySelector('parsererror')).toBeNull();
     const texts = [...doc.querySelectorAll('text')];
@@ -79,7 +79,11 @@ describe('la foto de un día', () => {
         'Saldo inicial',
         '$2.200',
         'Cuenta Dos',
-        'Nómina Pago Fácil · 2 pagos · Sueldos noviembre',
+        // El comentario, en su propia columna.
+        'COMENTARIO',
+        'Nómina Pago Fácil · 2 pagos',
+        'Sueldos noviembre',
+        'SALIÓ',
         'Sueldos',
         '$500',
         '$1.700',
@@ -88,6 +92,7 @@ describe('la foto de un día', () => {
         '$1.600',
       ]),
     );
+    expect(content).not.toContain('ENTRÓ');
     // Los saldos por cuenta van en su propia tarjeta.
     expect(content).not.toContain('cartola del lun 16/11 22:00');
     // Lo que no cabe en su columna se corta.
@@ -122,10 +127,26 @@ describe('la foto de un día', () => {
 
   it('con una sola cuenta, sin columna de cuenta', () => {
     const { svg, width } = dayCardSvg(day, { ...options, scope: 'Cuenta Uno', multi: false }, measure);
-    expect(width).toBe(764);
+    expect(width).toBe(20 + 300 + 170 + 140 + 90 + 104 + 20);
     const content = [...new DOMParser().parseFromString(svg, 'image/svg+xml').querySelectorAll('text')].map((t) => t.textContent);
     expect(content).not.toContain('CUENTA');
     expect(content[1]).toBe('Cuenta Uno');
+  });
+
+  it('sin comentarios ni nada que saliera, esas columnas no ocupan espacio', () => {
+    const quiet: LedgerDay = {
+      ...day,
+      closing: 2300,
+      expenses: 0,
+      income: 100,
+      rows: [{ type: 'movement', m: mv(8, 1, 100, 'A', 'Traspaso De: Cliente Uno'), amount: 100, effect: 100, balance: 2300 }],
+    };
+    const { svg, width } = dayCardSvg(quiet, options, measure);
+    expect(width).toBe(20 + 150 + 250 + 140 + 90 + 104 + 20);
+    const content = [...new DOMParser().parseFromString(svg, 'image/svg+xml').querySelectorAll('text')].map((t) => t.textContent);
+    expect(content).toEqual(expect.arrayContaining(['ENTRÓ', '$100', '$2.300']));
+    expect(content).not.toContain('SALIÓ');
+    expect(content).not.toContain('COMENTARIO');
   });
 
   it('lo que el banco fechó después lleva su fecha del banco, como en la pantalla', () => {

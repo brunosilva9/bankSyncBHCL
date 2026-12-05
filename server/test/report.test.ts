@@ -73,8 +73,11 @@ describe('buildReport', () => {
   it('agrupa la nómina de Pago Fácil', () => {
     const r = buildReport(db, { from: '2026-10-01', to: '2026-10-31' });
     expect(r.payroll).toEqual([
-      { accountId: idA, accountName: 'Agricola Uno Spa', date: '2026-10-12', batch: 1, batchesInDay: 1, total: 1000, count: 2, comments: [] },
+      { accountId: idA, accountName: 'Agricola Uno Spa', date: '2026-10-12', batch: 1, batchesInDay: 1, total: 1000, count: 2, comments: [], ids: expect.any(Array) },
     ]);
+    // Con los ids de sus pagos, para editarlos todos desde el informe.
+    const ids = (db.prepare("SELECT id FROM movements WHERE kind = 'payroll'").all() as Array<{ id: number }>).map((m) => m.id);
+    expect([...r.payroll[0].ids].sort()).toEqual(ids.sort());
     const cats = db.prepare("SELECT DISTINCT c.name FROM movements m JOIN categories c ON c.id = m.category_id WHERE m.kind = 'payroll'").all();
     expect(cats).toEqual([{ name: 'Sueldos y nómina' }]);
   });

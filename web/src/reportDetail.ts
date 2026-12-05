@@ -66,7 +66,7 @@ export interface PayrollLine {
  * Para el resumen (que debe caber en una página): las `max` nóminas más grandes, ordenadas por fecha,
  * y el resto sumado en una sola fila.
  */
-export function topPayroll(payroll: PayrollLine[], max = 7) {
+export function topPayroll<T extends PayrollLine>(payroll: T[], max = 7) {
   const biggest = new Set([...payroll].sort((a, b) => b.total - a.total).slice(0, max));
   const shown = payroll.filter((p) => biggest.has(p)).sort((a, b) => a.date.localeCompare(b.date) || a.batch - b.batch);
   const others = payroll.filter((p) => !biggest.has(p));

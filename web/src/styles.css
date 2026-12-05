@@ -1484,12 +1484,15 @@ table.movements select.category.rule {
 }
 /*
  * "↶ sáb 14": el banco lo fechó después del día en que ya aparecía. Es un dato, no un aviso: no va en amarillo. El
- * borde azul lo hace notar; es de 1px, como el de los otros chips, así que el chip no cambia de tamaño.
+ * borde azul lo hace notar, así que puede ser más chico que los otros chips sin perderse.
  */
 .badge.moved {
-  margin-left: 0.4rem;
+  margin-left: 0.35rem;
+  padding: 0 0.3rem;
   border: 1px solid var(--moved-border);
   background: var(--info-bg);
+  font-size: 0.64rem;
+  line-height: 1.4;
   font-style: normal;
   white-space: nowrap;
 }
@@ -1957,11 +1960,23 @@ input[type='color'] {
 .tl-balance strong {
   color: var(--text);
 }
+/* Descripción, comentario, categoría, monto y saldo. Cada fila es su propia grilla: con anchos fijos, el comentario y
+   la categoría quedan en columna de una fila a otra. */
 .tl-movement {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto 7rem;
-  gap: 0.15rem 1rem;
+  grid-template-columns: minmax(0, 1fr) 10rem 11rem 7.5rem 7rem;
+  gap: 0.15rem 0.75rem;
   align-items: baseline;
+}
+.tl-movement .label-input,
+.tl-movement select.category {
+  width: 100%;
+  padding: 0.1rem 0.4rem;
+}
+/* Las nóminas del resumen: campos bajos, para que la tabla siga compacta. */
+table.payroll-summary .label-input,
+table.payroll-summary select.category {
+  padding: 0.1rem 0.4rem;
 }
 .tl-movement.internal .tl-desc {
   color: var(--internal);
@@ -2046,10 +2061,21 @@ input[type='color'] {
     display: block;
     border: none;
   }
+  /* En móvil: la descripción, el comentario y la categoría uno bajo el otro; el monto y el saldo, a la derecha. */
   .tl-movement {
     grid-template-columns: minmax(0, 1fr) auto;
   }
-  .tl-movement .tl-cat {
+  .tl-movement > .tl-desc,
+  .tl-movement > .tl-comment,
+  .tl-movement > .tl-cat {
     grid-column: 1;
+  }
+  .tl-movement > .tl-amount {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .tl-movement > .tl-after {
+    grid-column: 2;
+    grid-row: 2;
   }
 }

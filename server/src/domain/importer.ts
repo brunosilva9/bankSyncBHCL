@@ -4,7 +4,7 @@ import { dayDiff } from '../parser/creditCard.js';
 import { classifyDescription, titleCase } from './classify.js';
 import { recategorize } from './categorize.js';
 import { recomputeCreditLine } from './creditLine.js';
-import { observedOf, realDateOf, seenStatements } from './seen.js';
+import { appearedAfterDownload, observedOf, realDateOf, seenStatements } from './seen.js';
 
 /** Para saber la hora de la descarga cuando el archivo no la trae (ver observedOf en seen.ts). */
 export interface SeenOptions {
@@ -45,15 +45,20 @@ interface StoredMovement {
   counterparty_rut: string | null;
 }
 
-// Redacciones distintas que el banco usa para el mismo movimiento. Banco de Chile informa el giro
-// automático de la línea el mismo día como "Trasp.fondos A Ctacte-l.cred-c.vista" y, en las cartolas
-// siguientes, ese mismo giro (misma fecha y monto) como "Transferencia Desde Linea De Credito". Si no se
-// tratan como uno solo, el giro se carga dos veces: descuadra el saldo y el uso de la línea.
-const SAME_MOVEMENT: Array<[RegExp, string]> = [[/^(trasp\.fondos a ctacte-l\.cred|transferencia desde linea de credito)/i, 'giro de línea de crédito']];
-const matchingDescription = (d: string) => SAME_MOVEMENT.find(([re]) => re.test(d))?.[1] ?? d;
+// Redacciones distintas que el banco usa para el mismo movimiento. Banco de Chile informa los traspasos
+// automáticos con la línea, la primera vez, como "Trasp.fondos A Ctacte-l.cred-c.vista" y, en las cartolas
+// siguientes, el mismo traspaso (misma fecha y monto) con su nombre final: el giro (abono) como "Transferencia
+// Desde Linea De Credito" y la amortización (cargo) como "Amortizacion A Linea De Credito". Si no se tratan como
+// uno solo, el traspaso se carga dos veces: descuadra el saldo y el uso de la línea. Primero se toleró solo el
+// renombre del giro y la amortización renombrada se duplicó (ver mergeRenamedLineMoves); por eso no va una lista de
+// nombres: todo lo que el clasificador reconoce como traspaso con la línea se compara por fecha, sentido y monto,
+// sin importar la redacción. La llave lleva el sentido, así que un giro no se confunde con una amortización.
+const LINE_MOVE = /^(trasp\.fondos a ctacte-l\.cred|transferencia desde linea de credito|amortizacion a linea de credito)/i;
+const matchingDescription = (d: string) => (classifyDescription(d).kind === 'credit_line' ? 'traspaso con la línea de crédito' : d);
 
-const keyOf = (m: { amount: number; direction: string; description: string; doc_number?: string | null; docNumber?: string | null }) =>
-  `${m.direction}|${m.amount}|${matchingDescription(m.description)}|${m.doc_number ?? m.docNumber ?? ''}`;
+type Keyed = { amount: number; direction: string; description: string; doc_number?: string | null; docNumber?: string | null };
+const looseKeyOf = (m: Keyed) => `${m.direction}|${m.amount}|${matchingDescription(m.description)}`;
+const keyOf = (m: Keyed) => `${looseKeyOf(m)}|${m.doc_number ?? m.docNumber ?? ''}`;
 
 function groupByDate(movements: ParsedMovement[]): Map<string, ParsedMovement[]> {
   const days = new Map<string, ParsedMovement[]>();
@@ -139,13 +144,28 @@ export function importCartola(db: DB, parsed: ParsedCartola, filename: string, u
     // así una mejora del clasificador también arregla movimientos ya cargados.
     const setClassification = db.prepare('UPDATE movements SET kind = ?, counterparty = ?, counterparty_rut = ? WHERE id = ?');
     const setDescription = db.prepare('UPDATE movements SET description = ? WHERE id = ?');
+    const setDoc = db.prepare('UPDATE movements SET doc_number = ? WHERE id = ?');
     const latestCoveringImport = db.prepare(
       "SELECT MAX(balance_date) AS d FROM imports WHERE account_id = ? AND id != ? AND kind = 'account' AND from_date <= ? AND to_date >= ?",
     );
+    const newerCoveringImport = db.prepare(
+      "SELECT 1 FROM imports WHERE account_id = ? AND id != ? AND kind = 'account' AND from_date <= ? AND to_date >= ? AND observed_at > ? LIMIT 1",
+    );
+    const mergeRow = db.prepare(`SELECT ${MERGE_COLUMNS} FROM movements WHERE id = ?`);
+    // La cartola .txt de Banco de Chile es la foto completa de cada día salvo el más antiguo, que puede venir
+    // cortado. Si además es la descarga más reciente de ese día, lo que dice manda: un movimiento cargado que
+    // ya no trae, igual en todo a uno que sí trae salvo el N° de documento, es un repetido (ver la segunda pasada).
+    const lastWordOn = (date: string) =>
+      !parsed.statement &&
+      parsed.fromDate !== null &&
+      date > parsed.fromDate &&
+      observed.at !== null &&
+      !newerCoveringImport.get(account.id, importId, date, date, observed.at);
 
     let inserted = 0;
     let anchorId: number | null = null;
     const fresh: Fresh[] = [];
+    const notes: string[] = [];
 
     for (const [date, incoming] of groupByDate(parsed.movements)) {
       const existing = selectDay.all(account.id, date) as StoredMovement[];
@@ -164,29 +184,60 @@ export function importCartola(db: DB, parsed: ParsedCartola, filename: string, u
       // anterior a este archivo, lo nuevo está arriba: se empareja de abajo hacia arriba; si no, al revés.
       const lastSnapshot = (latestCoveringImport.get(account.id, importId, date, date) as { d: string | null }).d;
       const fromBottom = lastSnapshot === null || lastSnapshot <= parsed.balanceDate;
+      // Redacción y N° de documento: quedan los de la descarga más reciente. Con la misma fecha de saldo decide la hora
+      // de descarga: reimportar la cartola de la tarde no deshace lo que corrigió la de la noche.
+      const newest = fromBottom && (observed.at === null || !newerCoveringImport.get(account.id, importId, date, date, observed.at));
 
       const matchedIds = new Set<number>();
+      // Un movimiento que el archivo trae, por llave sin N° de documento: ahí se juntan los repetidos.
+      const matchedByLooseKey = new Map<string, number>();
       const toInsert: Array<{ m: ParsedMovement; seq: number }> = [];
       const order = incoming.map((m, i) => ({ m, i }));
       if (fromBottom) order.reverse();
+      const take = (m: ParsedMovement, i: number, match: StoredMovement) => {
+        matchedIds.add(match.id);
+        matchedByLooseKey.set(looseKeyOf(match), match.id);
+        if (fileIsAuthority) setSeq.run(i, match.id);
+        if (m.balance !== undefined) setBalance.run(m.balance, match.id);
+        // Mismo movimiento con otra redacción (ver matchingDescription) o con otro N° de documento (ver la segunda
+        // pasada): queda lo de la descarga más reciente.
+        if (m.description !== match.description && newest) setDescription.run(m.description, match.id);
+        if (m.docNumber !== match.doc_number && newest) setDoc.run(m.docNumber, match.id);
+        const c = classifyDescription(m.description);
+        if (c.kind !== match.kind || c.counterparty !== match.counterparty || (c.counterpartyRut ?? null) !== match.counterparty_rut) {
+          setClassification.run(c.kind, c.counterparty, c.counterpartyRut ?? null, match.id);
+        }
+        seenAgain.seen(match.id, observed.day, observed.at);
+        if (m.position === 0) anchorId = match.id;
+      };
+
+      const pending: Array<{ m: ParsedMovement; i: number }> = [];
       for (const { m, i } of order) {
         const candidates = pool.get(keyOf(m));
         const match = fromBottom ? candidates?.pop() : candidates?.shift();
-        if (match) {
-          matchedIds.add(match.id);
-          if (fileIsAuthority) setSeq.run(i, match.id);
-          if (m.balance !== undefined) setBalance.run(m.balance, match.id);
-          // Mismo movimiento con otra redacción (ver SAME_MOVEMENT): queda la de la descarga más reciente.
-          if (m.description !== match.description && fromBottom) setDescription.run(m.description, match.id);
-          const c = classifyDescription(m.description);
-          if (c.kind !== match.kind || c.counterparty !== match.counterparty || (c.counterpartyRut ?? null) !== match.counterparty_rut) {
-            setClassification.run(c.kind, c.counterparty, c.counterpartyRut ?? null, match.id);
-          }
-          seenAgain.seen(match.id, observed.day, observed.at);
-          if (m.position === 0) anchorId = match.id;
-        } else {
-          toInsert.push({ m, seq: fileIsAuthority ? i : existing.length + toInsert.length });
+        if (match) take(m, i, match);
+        else pending.push({ m, i });
+      }
+
+      // Segunda pasada, solo Banco de Chile: el banco puede cambiarle el N° de documento a un movimiento ya
+      // informado. Un depósito con cheque salió primero con el documento 5551230 y, horas después, el mismo
+      // depósito con el 55512230: comparado con el número se cargaba dos veces, y como el saldo se reconstruye
+      // hacia atrás desde la última cartola, todos los días anteriores quedaban más bajos en ese monto. Se compara
+      // lo que sobró por sentido, monto y descripción; dos cheques distintos del mismo monto y día igual quedan
+      // separados, porque la primera pasada ya emparejó los que calzan en todo.
+      const loosePool = new Map<string, StoredMovement[]>();
+      if (!parsed.statement) {
+        for (const e of existing.filter((e) => !matchedIds.has(e.id))) {
+          const k = looseKeyOf(e);
+          if (!loosePool.has(k)) loosePool.set(k, []);
+          loosePool.get(k)!.push(e);
         }
+      }
+      for (const { m, i } of pending) {
+        const candidates = loosePool.get(looseKeyOf(m));
+        const match = fromBottom ? candidates?.pop() : candidates?.shift();
+        if (match) take(m, i, match);
+        else toInsert.push({ m, seq: fileIsAuthority ? i : existing.length + toInsert.length });
       }
 
       if (fileIsAuthority) {
@@ -222,6 +273,19 @@ export function importCartola(db: DB, parsed: ParsedCartola, filename: string, u
         if (m.position === 0) anchorId = id;
         inserted++;
       }
+
+      // Repetidos que quedaron de antes de la segunda pasada: el mismo movimiento dos veces, con distinto N° de
+      // documento, y la cartola trae uno solo. Queda el que trae la cartola, con lo que tenía el otro.
+      if (lastWordOn(date)) {
+        for (const e of existing.filter((e) => !matchedIds.has(e.id))) {
+          const keptId = matchedByLooseKey.get(looseKeyOf(e));
+          if (keptId === undefined) continue;
+          const kept = mergeRow.get(keptId) as MergeRow;
+          absorbDuplicate(db, kept, mergeRow.get(e.id) as MergeRow);
+          const docs = e.doc_number && kept.doc_number ? ` (el banco le cambió el N° de documento de ${e.doc_number} a ${kept.doc_number})` : '';
+          notes.push(`${date}: "${e.description}" por $${e.amount.toLocaleString('es-CL')} estaba dos veces${docs}; quedó uno.`);
+        }
+      }
     }
 
     db.prepare('UPDATE imports SET inserted = ?, anchor_movement_id = ? WHERE id = ?').run(inserted, anchorId, importId);
@@ -229,7 +293,7 @@ export function importCartola(db: DB, parsed: ParsedCartola, filename: string, u
     carryOver(db, stash, fresh);
 
     recategorize(db);
-    const warnings = recomputeBalances(db, account.id);
+    const warnings = [...notes, ...recomputeBalances(db, account.id)];
     recomputeCreditLine(db, account.id);
     recomputePayrollBatches(db, account.id);
 
@@ -353,9 +417,12 @@ export function recomputeBalances(db: DB, accountId: number): string[] {
   const bank = (db.prepare('SELECT bank FROM accounts WHERE id = ?').get(accountId) as { bank: string }).bank;
   if (bank === 'BancoEstado') return checkBalances(db, accountId);
 
+  // La descarga más reciente: con la misma fecha de saldo, la de hora de descarga más tardía. Por orden de carga, una
+  // cartola de la tarde reimportada de noche pasaba a ser la última y corría todos los saldos.
   const latest = db
     .prepare(
-      "SELECT balance FROM imports WHERE account_id = ? AND kind = 'account' AND anchor_movement_id IS NOT NULL ORDER BY balance_date DESC, id DESC LIMIT 1",
+      `SELECT balance FROM imports WHERE account_id = ? AND kind = 'account' AND anchor_movement_id IS NOT NULL
+       ORDER BY balance_date DESC, observed_at IS NULL, observed_at DESC, id DESC LIMIT 1`,
     )
     .get(accountId) as { balance: number } | undefined;
   if (!latest) return [];
@@ -373,21 +440,115 @@ export function recomputeBalances(db: DB, accountId: number): string[] {
   return checkBalances(db, accountId);
 }
 
+/**
+ * Junta los traspasos con la línea que quedaron dos veces en bases cargadas antes de que matchingDescription reconociera la
+ * amortización renombrada: la primera descarga lo trajo como "Trasp.fondos A Ctacte-l.cred-c.vista" y la siguiente
+ * como "Amortizacion A Linea De Credito" (misma fecha, sentido y monto). La cartola de la línea muestra uno solo. Si
+ * la redacción provisoria se cargó antes que la final, son el mismo: queda la final, con lo más temprano que se sabía
+ * de cuándo pasó y las ediciones manuales de la otra. Después se rehacen los saldos y el uso de la línea. Devuelve
+ * cuántos juntó (0 si no había ninguno: se puede correr siempre).
+ */
+export function mergeRenamedLineMoves(db: DB): number {
+  type Row = MergeRow & { direction: string; amount: number; description: string; import_id: number | null };
+  const rows = db
+    .prepare(`SELECT ${MERGE_COLUMNS}, direction, amount, description, import_id FROM movements WHERE kind = 'credit_line' ORDER BY account_id, date, id`)
+    .all() as Row[];
+  const provisional = (m: Row) => /^trasp\.fondos a ctacte-l\.cred/i.test(m.description);
+  const groups = new Map<string, Row[]>();
+  for (const m of rows.filter((m) => LINE_MOVE.test(m.description))) {
+    const k = `${m.account_id}|${m.date}|${m.direction}|${m.amount}`;
+    groups.set(k, [...(groups.get(k) ?? []), m]);
+  }
+
+  const touched = new Set<number>();
+  let merged = 0;
+  for (const group of groups.values()) {
+    const finals = group.filter((m) => !provisional(m));
+    for (const old of group.filter(provisional)) {
+      const i = finals.findIndex((f) => (f.import_id ?? 0) > (old.import_id ?? 0));
+      if (i < 0) continue;
+      const [kept] = finals.splice(i, 1);
+      absorbDuplicate(db, kept, old);
+      touched.add(old.account_id);
+      merged++;
+    }
+  }
+  for (const accountId of touched) {
+    recomputeBalances(db, accountId);
+    recomputeCreditLine(db, accountId);
+  }
+  return merged;
+}
+
+/** Lo que pasa de un movimiento repetido al que queda (ver absorbDuplicate). */
+type MergeRow = {
+  id: number;
+  account_id: number;
+  date: string;
+  doc_number: string | null;
+  first_seen_day: string | null;
+  first_seen_at: string | null;
+  real_date: string | null;
+  real_date_source: string | null;
+  category_id: number | null;
+  category_source: string | null;
+  label: string | null;
+  label_source: string | null;
+  note: string | null;
+};
+const MERGE_COLUMNS =
+  'id, account_id, date, doc_number, first_seen_day, first_seen_at, real_date, real_date_source, category_id, category_source, label, label_source, note';
+
+/**
+ * Junta en `kept` un movimiento repetido (`old`) y borra el repetido. El que queda se lleva lo más temprano que se
+ * sabía de cuándo pasó y las ediciones manuales del otro (si él no tiene las suyas), y lo que apuntaba al repetido
+ * (el ancla de una cartola o la calibración de la línea). No rehace saldos: le toca a quien llama.
+ */
+function absorbDuplicate(db: DB, kept: MergeRow, old: MergeRow) {
+  const earlier = (a: string | null, b: string | null) => (a && (!b || a < b) ? a : b);
+  const manual = (m: MergeRow, k: 'category' | 'label') => m[`${k}_source`] === 'manual';
+  const takeCategory = manual(old, 'category') && !manual(kept, 'category');
+  const takeLabel = manual(old, 'label') && !manual(kept, 'label');
+  const oldReal = old.real_date ?? old.date;
+  const keptReal = kept.real_date ?? kept.date;
+  db.prepare(
+    `UPDATE movements SET first_seen_day = ?, first_seen_at = ?, real_date = ?, real_date_source = ?, category_id = ?, category_source = ?,
+            label = ?, label_source = ?, note = ? WHERE id = ?`,
+  ).run(
+    earlier(old.first_seen_day, kept.first_seen_day),
+    earlier(old.first_seen_at, kept.first_seen_at),
+    oldReal < keptReal ? oldReal : keptReal,
+    oldReal < keptReal ? old.real_date_source : kept.real_date_source,
+    takeCategory ? old.category_id : kept.category_id,
+    takeCategory ? old.category_source : kept.category_source,
+    takeLabel ? old.label : kept.label,
+    takeLabel ? old.label_source : kept.label_source,
+    kept.note ?? old.note,
+    kept.id,
+  );
+  db.prepare('UPDATE imports SET anchor_movement_id = ? WHERE anchor_movement_id = ?').run(kept.id, old.id);
+  db.prepare('UPDATE accounts SET credit_anchor_movement_id = ? WHERE credit_anchor_movement_id = ?').run(kept.id, old.id);
+  db.prepare('DELETE FROM movements WHERE id = ?').run(old.id);
+}
+
 export function checkBalances(db: DB, accountId?: number): string[] {
   const checks = db
     .prepare(
-      `SELECT i.filename, i.balance, i.balance_date, m.balance_after, m.date
+      `SELECT i.id, i.filename, i.balance, i.balance_date, m.balance_after
        FROM imports i JOIN movements m ON m.id = i.anchor_movement_id
        ${accountId ? 'WHERE i.account_id = ?' : ''}`,
     )
-    .all(...(accountId ? [accountId] : [])) as Array<{ filename: string; balance: number; balance_date: string; balance_after: number; date: string }>;
+    .all(...(accountId ? [accountId] : [])) as Array<{ id: number; filename: string; balance: number; balance_date: string; balance_after: number }>;
 
+  // Lo que el banco agregó después de la descarga no estaba en su saldo (ver appearedAfterDownload).
+  const later = appearedAfterDownload(db, accountId);
   return checks
-    .filter((c) => c.balance !== c.balance_after)
+    .map((c) => ({ ...c, expected: c.balance_after - (later.get(c.id)?.amount ?? 0) }))
+    .filter((c) => c.balance !== c.expected)
     .map(
       (c) =>
         `El saldo de "${c.filename}" (descargada el ${c.balance_date}) no calza con los movimientos cargados ` +
-        `(${c.balance} vs ${c.balance_after}). Probablemente falta una cartola entre esa fecha y la siguiente.`,
+        `(${c.balance} vs ${c.expected}). Probablemente falta una cartola entre esa fecha y la siguiente.`,
     );
 }
 

@@ -30,6 +30,10 @@ describe('fechas', () => {
     expect(presetRange('week', new Date(2026, 9, 11)).to).toBe('2026-10-18');
   });
 
+  it('"Hoy" es solo hoy', () => {
+    expect(presetRange('today', new Date(2026, 10, 24, 23, 50))).toEqual({ from: '2026-11-24', to: '2026-11-24' });
+  });
+
   it('mes pasado cubre el mes completo', () => {
     expect(presetRange('lastMonth', new Date(2026, 9, 11))).toEqual({ from: '2026-09-01', to: '2026-09-30' });
   });

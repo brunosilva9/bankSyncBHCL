@@ -231,6 +231,8 @@ export interface CreditLineImportResult {
   used: number;
   available: number | null;
   previousUsed: number | null;
+  /** false: no calibró (la cuenta estaba sobregirada por movimientos fechados después); el aviso lo explica. */
+  calibrated: boolean;
   warnings: string[];
 }
 
@@ -306,6 +308,8 @@ export interface Report {
     count: number;
     /** Comentarios distintos de los pagos de la nómina. */
     comments: string[];
+    /** Sus pagos: el comentario y la categoría se editan en todos a la vez. */
+    ids: number[];
   }>;
   uncategorizedCount: number;
   warnings: string[];
@@ -428,10 +432,13 @@ export interface DayMovement {
   kind: string;
   counterparty: string | null;
   payee_name: string | null;
+  category_id: number | null;
+  category_source: 'auto' | 'rule' | 'manual' | null;
   category_name: string | null;
   category_color: string | null;
   system_key: string | null;
   label: string | null;
+  label_source: 'rule' | 'manual' | null;
   balance_after: number | null;
   provisional: number;
   /** N° de nómina de Pago Fácil dentro del día; null si no es nómina. */

@@ -38,10 +38,12 @@ type LinkFn = (p: Record<string, string | number | null | undefined>) => string;
 
 /** Edición de categoría o comentario de un movimiento, igual que en Movimientos. */
 type Edit = { categoryId?: number | null | 'auto'; label?: string | null };
+/** La misma edición en uno o varios movimientos (una nómina, en todos sus pagos). */
+type OnEdit = (ids: number[], edit: Edit) => void;
 
 export function ReportPage({ params }: { params: Record<string, string> }) {
   const { accounts, categories, reload: reloadShared, dates } = useShared();
-  const range: DateRange = params.from && params.to ? { from: params.from, to: params.to } : presetRange('friday');
+  const range: DateRange = params.from && params.to ? { from: params.from, to: params.to } : presetRange('today');
   const accountId = params.account ?? '';
   // Las tres hojas se muestran apiladas; la navegación salta a cada una.
   const [activeSheet, setActiveSheet] = useState<SheetKey>('resumen');
@@ -80,32 +82,13 @@ export function ReportPage({ params }: { params: Record<string, string> }) {
   // El detalle día a día va con el saldo: lleva todos los movimientos, también los traspasos internos.
   const ledger = useFetch<Movement[]>(`/api/movements${qs({ ...range, accountId, limit: MAX_MOVEMENTS, fecha })}`);
 
-  // Edición desde el informe: se aplica en pantalla al instante y recién se reconsulta
-  // el resumen para mantener al día, por ejemplo, el conteo de movimientos sin categoría.
-  const saveEdit = async (m: Movement, edit: Edit) => {
-    const list = m.direction === 'A' ? income : expenses;
-    list.setData((prev) =>
-      (prev ?? []).map((x) =>
-        x.id === m.id
-          ? {
-              ...x,
-              ...(edit.categoryId !== undefined && edit.categoryId !== 'auto' ? { category_id: edit.categoryId, category_source: 'manual' as const } : {}),
-              ...(edit.label !== undefined ? { label: edit.label, label_source: edit.label ? ('manual' as const) : null } : {}),
-            }
-          : x,
-      ),
-    );
-    await api.patch(`/api/movements/${m.id}`, edit);
-    if (edit.label) reloadShared();
-    if (edit.categoryId === 'auto' || edit.label === null) list.refresh();
-    refreshReport();
-    ledger.refresh();
-  };
-
-  // Las nóminas solo salen en Gastos; la edición se aplica al lote completo.
-  const saveEditAll = async (ids: number[], edit: Edit) => {
-    expenses.setData((prev) =>
-      (prev ?? []).map((m) =>
+  // Edición desde el informe (Saldos, Entradas o Gastos; una nómina, en todos sus pagos): se ve al instante en las tres
+  // hojas, y después se reconsulta todo, porque el resumen cuenta los sin categoría y pasar algo a Traspaso interno
+  // lo saca de Entradas o de Gastos.
+  const saveEdit = async (ids: number[], edit: Edit) => {
+    const apply = (prev: Movement[] | null) =>
+      prev &&
+      prev.map((m) =>
         ids.includes(m.id)
           ? {
               ...m,
@@ -113,13 +96,12 @@ export function ReportPage({ params }: { params: Record<string, string> }) {
               ...(edit.label !== undefined ? { label: edit.label, label_source: edit.label ? ('manual' as const) : null } : {}),
             }
           : m,
-      ),
-    );
-    await api.post('/api/movements/bulk', { ids, ...edit });
+      );
+    for (const list of [income, expenses, ledger]) list.setData(apply);
+    await (ids.length === 1 ? api.patch(`/api/movements/${ids[0]}`, edit) : api.post('/api/movements/bulk', { ids, ...edit }));
     if (edit.label) reloadShared();
-    expenses.refresh();
+    for (const list of [income, expenses, ledger]) list.refresh();
     refreshReport();
-    ledger.refresh();
   };
 
   const movementsLink: LinkFn = (extra) => href('/movimientos', { from: range.from, to: range.to, accountId: accountId || undefined, ...extra });
@@ -238,7 +220,7 @@ export function ReportPage({ params }: { params: Record<string, string> }) {
         <>
           <Sheet id="hoja-resumen">
             {header(1, 'Resumen')}
-            <SummarySheet report={report} movementsLink={movementsLink} />
+            <SummarySheet report={report} movementsLink={movementsLink} movements={ledger.data} onEdit={saveEdit} />
             <NoteCard note={report.note} onSave={saveNote} />
           </Sheet>
           <Sheet id="hoja-saldos">
@@ -253,11 +235,12 @@ export function ReportPage({ params }: { params: Record<string, string> }) {
               scope={scopeName}
               caption={`${scopeName} · ${periodText(period)}`}
               imageName={`${reportFileName(period, scopeName).replace(/^Informe/, 'Saldo')}.png`}
+              onEdit={saveEdit}
             />
           </Sheet>
           <Sheet id="hoja-entradas">
             {header(3, 'Lo que entró')}
-            <IncomeSheet movements={income.data} expectedTotal={report.totals.income} onEdit={(m, edit) => saveEdit(m, edit)} />
+            <IncomeSheet movements={income.data} expectedTotal={report.totals.income} onEdit={(m, edit) => saveEdit([m.id], edit)} />
           </Sheet>
           <Sheet id="hoja-gastos">
             {header(4, 'En qué se gastó')}
@@ -265,8 +248,8 @@ export function ReportPage({ params }: { params: Record<string, string> }) {
               movements={expenses.data}
               expectedTotal={report.totals.expenses}
               categories={categories}
-              onEditOne={(m, edit) => saveEdit(m, edit)}
-              onEditAll={(ids, edit) => saveEditAll(ids, edit)}
+              onEditOne={(m, edit) => saveEdit([m.id], edit)}
+              onEditAll={saveEdit}
             />
           </Sheet>
         </>
@@ -285,12 +268,30 @@ function Sheet({ id, children }: { id: string; children: ReactNode }) {
 
 // ---------- Hoja 1: Resumen ----------
 
-function SummarySheet({ report, movementsLink }: { report: Report; movementsLink: LinkFn }) {
+export function SummarySheet({
+  report,
+  movementsLink,
+  movements,
+  onEdit,
+}: {
+  report: Report;
+  movementsLink: LinkFn;
+  /** Los movimientos del período (los del detalle día a día), para editar las nóminas con lo que tienen sus pagos. */
+  movements: Movement[] | null;
+  onEdit: OnEdit;
+}) {
+  const { categories } = useShared();
   const t = report.totals;
   const multiAccount = report.accounts.length > 1;
   const payrollTotal = report.payroll.reduce((s, p) => s + p.total, 0);
   const payrollCount = report.payroll.reduce((s, p) => s + p.count, 0);
   const payroll = topPayroll(report.payroll);
+  const byId = useMemo(() => new Map((movements ?? []).map((m) => [m.id, m])), [movements]);
+  // Los pagos de una nómina, para editar el comentario y la categoría de todos a la vez; mientras no llegan, el texto.
+  const paymentsOf = (ids: number[]) => {
+    const items = ids.map((id) => byId.get(id)).filter((m): m is Movement => m !== undefined);
+    return items.length > 0 && items.length === ids.length ? items : null;
+  };
 
   return (
     <>
@@ -400,55 +401,65 @@ function SummarySheet({ report, movementsLink }: { report: Report; movementsLink
       {report.payroll.length > 0 && (
         <section className="card">
           <h2>Nóminas (Pago Fácil)</h2>
-          <table className="compact">
-            <thead>
-              <tr>
-                <th>Fecha</th>
-                <th>Cuenta</th>
-                <th>Comentario</th>
-                <th className="num">Pagos</th>
-                <th className="num">Total</th>
-              </tr>
-            </thead>
-            <tbody>
-              {payroll.shown.map((p) => (
-                <tr key={`${p.accountId}-${p.date}-${p.batch}`}>
-                  <td className="nowrap">
-                    {shortDate(p.date, true)}
-                    {p.batchesInDay > 1 && <small className="muted"> · nómina {p.batch} de {p.batchesInDay}</small>}
+          {/* El comentario y la categoría se editan aquí, en todos los pagos de la nómina; la categoría no se imprime. */}
+          <div className="table-wrap">
+            <table className="compact payroll-summary">
+              <thead>
+                <tr>
+                  <th>Fecha</th>
+                  <th>Cuenta</th>
+                  <th>Comentario</th>
+                  <th className="no-print">Categoría</th>
+                  <th className="num">Pagos</th>
+                  <th className="num">Total</th>
+                </tr>
+              </thead>
+              <tbody>
+                {payroll.shown.map((p) => {
+                  const items = paymentsOf(p.ids);
+                  return (
+                    <tr key={`${p.accountId}-${p.date}-${p.batch}`}>
+                      <td className="nowrap">
+                        {shortDate(p.date, true)}
+                        {p.batchesInDay > 1 && <small className="muted"> · nómina {p.batch} de {p.batchesInDay}</small>}
+                      </td>
+                      <td>{p.accountName}</td>
+                      <td className="small">{items ? <CommentField items={items} onEdit={onEdit} /> : p.comments.join(' · ')}</td>
+                      <td className="no-print">{items && <CategoryField items={items} categories={categories} onEdit={onEdit} />}</td>
+                      <td className="num">{p.count}</td>
+                      <td className="num">{clp(p.total)}</td>
+                    </tr>
+                  );
+                })}
+                {payroll.rest.batches > 0 && (
+                  <tr className="muted">
+                    <td colSpan={3}>Otras {payroll.rest.batches} nóminas más chicas</td>
+                    <td className="no-print" />
+                    <td className="num">{payroll.rest.count}</td>
+                    <td className="num">{clp(payroll.rest.total)}</td>
+                  </tr>
+                )}
+              </tbody>
+              <tfoot>
+                <tr>
+                  <td colSpan={3}>
+                    <strong>Total · {report.payroll.length} nóminas</strong>
+                    <span className="no-print">
+                      {' '}
+                      · <a href={href('/nominas', { from: report.params.from, to: report.params.to })}>Ver detalle por trabajador</a>
+                    </span>
                   </td>
-                  <td>{p.accountName}</td>
-                  <td className="small">{p.comments.join(' · ')}</td>
-                  <td className="num">{p.count}</td>
-                  <td className="num">{clp(p.total)}</td>
+                  <td className="no-print" />
+                  <td className="num">
+                    <strong>{payrollCount}</strong>
+                  </td>
+                  <td className="num">
+                    <strong>{clp(payrollTotal)}</strong>
+                  </td>
                 </tr>
-              ))}
-              {payroll.rest.batches > 0 && (
-                <tr className="muted">
-                  <td colSpan={3}>Otras {payroll.rest.batches} nóminas más chicas</td>
-                  <td className="num">{payroll.rest.count}</td>
-                  <td className="num">{clp(payroll.rest.total)}</td>
-                </tr>
-              )}
-            </tbody>
-            <tfoot>
-              <tr>
-                <td colSpan={3}>
-                  <strong>Total · {report.payroll.length} nóminas</strong>
-                  <span className="no-print">
-                    {' '}
-                    · <a href={href('/nominas', { from: report.params.from, to: report.params.to })}>Ver detalle por trabajador</a>
-                  </span>
-                </td>
-                <td className="num">
-                  <strong>{payrollCount}</strong>
-                </td>
-                <td className="num">
-                  <strong>{clp(payrollTotal)}</strong>
-                </td>
-              </tr>
-            </tfoot>
-          </table>
+              </tfoot>
+            </table>
+          </div>
         </section>
       )}
 
@@ -502,6 +513,7 @@ export function BalanceSheet({
   scope,
   caption,
   imageName,
+  onEdit,
 }: {
   data: DailyBalances | null;
   error: string | null;
@@ -516,6 +528,8 @@ export function BalanceSheet({
   /** Para la imagen del gráfico: las cuentas y el período, y el nombre del archivo si hay que descargarla. */
   caption: string;
   imageName: string;
+  /** Comentario o categoría de uno o varios movimientos (una nómina), desde el detalle día a día. */
+  onEdit: (ids: number[], edit: Edit) => void;
 }) {
   const { categories, dates } = useShared();
   const chartCard = useRef<HTMLElement>(null);
@@ -625,7 +639,7 @@ export function BalanceSheet({
         <p className="warning">El período tiene más de 5.000 movimientos: al detalle le pueden faltar algunos.</p>
       )}
       {ledgerDays ? (
-        <LedgerTable days={ledgerDays} opening={main.points[0].value} copy={{ scope, multi: total !== null, categories, dates }} />
+        <LedgerTable days={ledgerDays} opening={main.points[0].value} copy={{ scope, multi: total !== null, categories, dates }} onEdit={onEdit} />
       ) : (
         <p className="muted">Cargando…</p>
       )}
@@ -634,20 +648,19 @@ export function BalanceSheet({
 }
 
 /** Movimientos de cada día con el saldo relativo que deja cada uno, y el saldo con que terminó el día. */
-function LedgerTable({ days, opening, copy }: { days: LedgerDay[]; opening: number; copy: DayCardOptions }) {
+function LedgerTable({ days, opening, copy, onEdit }: { days: LedgerDay[]; opening: number; copy: DayCardOptions; onEdit: (ids: number[], edit: Edit) => void }) {
   const { multi, categories } = copy;
-  const cols = multi ? 6 : 5;
-  const categoryCell = (items: Movement[]) => {
-    if (new Set(items.map((m) => m.category_id)).size > 1) return <span className="muted">(varias)</span>;
-    const c = categories.find((x) => x.id === items[0].category_id);
-    if (!c) return <span className="muted">Sin categoría</span>;
-    return (
-      <>
-        <span className="dot" style={{ background: c.color }} />
-        {c.name}
-      </>
-    );
-  };
+  const cols = multi ? 7 : 6;
+  const commentCell = (items: Movement[]) => (
+    <td className="small" data-label="Comentario">
+      <CommentField items={items} onEdit={onEdit} />
+    </td>
+  );
+  const categoryCell = (items: Movement[]) => (
+    <td data-label="Categoría">
+      <CategoryField items={items} categories={categories} onEdit={onEdit} />
+    </td>
+  );
   const amounts = (amount: number, balance: number) => (
     <>
       <td className="num pos" data-label="Entró">
@@ -694,26 +707,25 @@ function LedgerTable({ days, opening, copy }: { days: LedgerDay[]; opening: numb
           {account(r.m)}
           <td className="detail-cell">
             {movementTitle(r.m)}
-            {r.m.label && <small className="muted"> · {r.m.label}</small>}
             {r.m.provisional === 1 && <small className="badge">provisorio</small>}
             <MovedBadge items={[r.m]} />
           </td>
-          <td data-label="Categoría">{categoryCell([r.m])}</td>
+          {commentCell([r.m])}
+          {categoryCell([r.m])}
           {amounts(r.amount, r.balance)}
         </tr>
       );
     }
-    const comments = [...new Set(r.items.map((m) => m.label).filter(Boolean))].join(' · ');
     return (
       <tr key={r.key}>
         {account(r.items[0])}
         <td className="detail-cell">
           Nómina Pago Fácil · {r.items.length} pagos
           {r.batchesInDay > 1 && ` · nómina ${r.batch} de ${r.batchesInDay}`}
-          {comments && <small className="muted"> · {comments}</small>}
           <MovedBadge items={r.items} />
         </td>
-        <td data-label="Categoría">{categoryCell(r.items)}</td>
+        {commentCell(r.items)}
+        {categoryCell(r.items)}
         {amounts(r.amount, r.balance)}
       </tr>
     );
@@ -734,6 +746,7 @@ function LedgerTable({ days, opening, copy }: { days: LedgerDay[]; opening: numb
         <tr>
           {multi && <th>Cuenta</th>}
           <th>Detalle</th>
+          <th>Comentario</th>
           <th>Categoría</th>
           <th className="num">Entró</th>
           <th className="num">Salió</th>
@@ -819,6 +832,53 @@ function LedgerTable({ days, opening, copy }: { days: LedgerDay[]; opening: numb
         </Fragment>
       ))}
     </table>
+  );
+}
+
+// Comentario y categoría de uno o varios movimientos (una nómina, en todos sus pagos), editables en pantalla como en
+// Gastos. Al imprimir queda el texto: de una nómina, todos sus comentarios distintos.
+
+function CommentField({ items, onEdit }: { items: Movement[]; onEdit: OnEdit }) {
+  const same = new Set(items.map((m) => m.label ?? '')).size === 1;
+  return (
+    <>
+      <span className="no-print">
+        <LabelInput
+          value={same ? (items[0].label ?? '') : ''}
+          placeholder={same ? '' : '(varias)'}
+          fromRule={same && items[0].label_source === 'rule'}
+          onCommit={(label) => onEdit(items.map((m) => m.id), { label })}
+        />
+      </span>
+      <span className="print-only">{[...new Set(items.map((m) => m.label).filter(Boolean))].join(' · ')}</span>
+    </>
+  );
+}
+
+function CategoryField({ items, categories, onEdit }: { items: Movement[]; categories: Category[]; onEdit: OnEdit }) {
+  const same = new Set(items.map((m) => m.category_id)).size === 1;
+  const c = same ? categories.find((x) => x.id === items[0].category_id) : undefined;
+  return (
+    <>
+      <span className="no-print">
+        <CategorySelect
+          value={same ? items[0].category_id : null}
+          source={items.length === 1 ? items[0].category_source : undefined}
+          placeholder={same ? undefined : '(varias)'}
+          onChange={(categoryId) => onEdit(items.map((m) => m.id), { categoryId })}
+        />
+      </span>
+      <span className="print-only">
+        {c ? (
+          <>
+            <span className="dot" style={{ background: c.color }} />
+            {c.name}
+          </>
+        ) : (
+          <span className="muted">{same ? 'Sin categoría' : '(varias)'}</span>
+        )}
+      </span>
+    </>
   );
 }
 

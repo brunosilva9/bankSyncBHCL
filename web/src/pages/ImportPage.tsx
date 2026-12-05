@@ -112,7 +112,7 @@ export function ImportPage({ viewing = null }: { viewing?: string | null }) {
             <>
               <p>
                 Cartola de la <strong>línea de crédito</strong> ({r.result.lineNumber}) de {r.result.accountName}. No se cargan sus movimientos (son
-                los mismos de la cuenta corriente); se usó para calibrar la línea.
+                los mismos de la cuenta corriente); {r.result.calibrated ? 'se usó para calibrar la línea.' : 'esta vez no se usó para calibrar la línea (ver el aviso).'}
               </p>
               <p>
                 Usado {clp(r.result.used)}

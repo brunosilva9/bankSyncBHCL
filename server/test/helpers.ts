@@ -13,12 +13,14 @@ interface LineSpec {
   amount: number;
   type: 'C' | 'A';
   desc: string;
+  /** N° de documento (cheques, depósitos con documento); la cartola lo trae con ceros a la izquierda. */
+  doc?: string;
 }
 
 /** Arma una línea con el mismo formato de ancho fijo que la cartola .txt del banco. */
-function line(account: string, date: string, code: string, amount: number, sign: '+' | '-', desc: string, type: string) {
+function line(account: string, date: string, code: string, amount: number, sign: '+' | '-', desc: string, type: string, doc = '') {
   const d = date.replace(/-/g, '');
-  const head = code === '00' ? `${account}${d}${'0'.repeat(18)}` : `${account}${d}${code}0000000        0`;
+  const head = code === '00' ? `${account}${d}${doc.padStart(18, '0')}` : `${account}${d}${code}0000000        0`;
   return `${head}${String(amount).padStart(21, '0')}${sign}000${desc.padEnd(45).slice(0, 45)}${type}${d}00000`;
 }
 
@@ -28,7 +30,7 @@ export function cartola(account: string, balanceDate: string, balance: number, m
     line(account, balanceDate, '98', 0, '+', 'RETENCIONES + 1 DIA', 'S'),
     line(account, balanceDate, '97', 0, '+', 'RETENCIONES 1 DIA', 'S'),
     line(account, balanceDate, '99', Math.abs(balance), balance < 0 ? '-' : '+', 'SALDO CONTABLE', 'S'),
-    ...movements.map((m) => line(account, m.date, '00', m.amount, '+', m.desc, m.type)),
+    ...movements.map((m) => line(account, m.date, '00', m.amount, '+', m.desc, m.type, m.doc)),
   ].join('\r\n');
 }
 

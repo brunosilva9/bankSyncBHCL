@@ -5,10 +5,10 @@ import { movementTitle } from './reportDetail';
 import { movedFrom, weekdayDay } from './seen';
 
 // Las fotos de un día del detalle día a día (hoja Saldos), para pegarlas en un chat o un correo. Dos tarjetas, que se
-// copian por separado: la del día, con el saldo con que empezó, cada movimiento con su categoría, lo que entró o salió
-// y el saldo relativo que deja, y el saldo con que terminó; y la de saldos, con el saldo final de cada cuenta y la
-// cartola de la que sale. Se dibuja como SVG (igual que la imagen del gráfico, chartImage.ts) y siempre en colores
-// claros. Lo que no cabe en su columna se corta con "…".
+// copian por separado: la del día, con el saldo con que empezó, cada movimiento con su comentario y su categoría, lo
+// que entró o salió y el saldo relativo que deja, y el saldo con que terminó; y la de saldos, con el saldo final de
+// cada cuenta y la cartola de la que sale. Se dibuja como SVG (igual que la imagen del gráfico, chartImage.ts) y
+// siempre en colores claros. Lo que no cabe en su columna se corta con "…".
 
 export interface DayCardOptions {
   /** De qué cuentas es: "Todas las cuentas" o el nombre de la cuenta. */
@@ -33,6 +33,8 @@ const WARN = '#fff7e6';
 interface CardLine {
   account: string;
   detail: string;
+  /** Los comentarios distintos (los de una nómina, todos). */
+  comment: string;
   category: { name: string; color: string } | null;
   amount: number;
   balance: number;
@@ -55,7 +57,7 @@ const movedNote = (items: Movement[], dates: DateMode) => {
 
 export function cardLines(day: LedgerDay, o: DayCardOptions): CardLine[] {
   return day.rows.map((r: LedgerRow): CardLine => {
-    const base = { account: '', category: null, amount: r.amount, balance: r.balance, neutral: false, gap: false };
+    const base = { account: '', comment: '', category: null, amount: r.amount, balance: r.balance, neutral: false, gap: false };
     if (r.type === 'gap') return { ...base, detail: 'No cuadra con el día anterior: falta o sobra algún movimiento', gap: true };
     if (r.type === 'internal') return { ...base, detail: 'Traspasos con cuentas propias que no se compensan en el día' };
     const items = r.type === 'movement' ? [r.m] : r.items;
@@ -63,12 +65,12 @@ export function cardLines(day: LedgerDay, o: DayCardOptions): CardLine[] {
       r.type === 'movement'
         ? movementTitle(r.m)
         : `Nómina Pago Fácil · ${r.items.length} pagos${r.batchesInDay > 1 ? ` · nómina ${r.batch} de ${r.batchesInDay}` : ''}`;
-    const comments = [...new Set(items.map((m) => m.label).filter(Boolean))];
     const moved = movedNote(items, o.dates);
     return {
       ...base,
       account: items[0].account_name,
-      detail: [title, ...comments, items.some((m) => m.provisional) ? 'provisorio' : null, moved].filter(Boolean).join(' · '),
+      detail: [title, items.some((m) => m.provisional) ? 'provisorio' : null, moved].filter(Boolean).join(' · '),
+      comment: [...new Set(items.map((m) => m.label).filter(Boolean))].join(' · '),
       category: categoryOf(items, o.categories),
       neutral: r.type === 'movement' && r.m.system_key === 'internal',
     };
@@ -127,18 +129,34 @@ function card(width: number, height: number, title: string, subtitle: string) {
 export function dayCardSvg(day: LedgerDay, o: DayCardOptions, measure: Measure = measureText): { svg: string; width: number; height: number } {
   const pad = PAD;
   const row = ROW;
-  // La cuenta solo con varias cuentas.
-  const cols = { account: o.multi ? 150 : 0, detail: o.multi ? 250 : 300, category: 140, income: 90, expense: 90, balance: 104 };
+  const lines = cardLines(day, o);
+  // Una columna sin nada ese día no ocupa espacio: la cuenta, solo con varias cuentas; el comentario, si algún
+  // movimiento lo tiene; Entró y Salió, si entró o salió algo (también un traspaso con una cuenta propia).
+  const has = {
+    comment: lines.some((l) => l.comment),
+    income: day.income > 0 || lines.some((l) => l.amount > 0),
+    expense: day.expenses > 0 || lines.some((l) => l.amount < 0),
+  };
+  const cols = {
+    account: o.multi ? 150 : 0,
+    detail: o.multi ? 250 : 300,
+    comment: has.comment ? 170 : 0,
+    category: 140,
+    income: has.income ? 90 : 0,
+    expense: has.expense ? 90 : 0,
+    balance: 104,
+  };
+  // Las de texto se escriben desde su borde izquierdo; las de montos, hasta su borde derecho.
   const x = {
     account: pad,
     detail: pad + cols.account,
-    category: pad + cols.account + cols.detail,
-    income: pad + cols.account + cols.detail + cols.category + cols.income,
-    expense: pad + cols.account + cols.detail + cols.category + cols.income + cols.expense,
-    balance: pad + cols.account + cols.detail + cols.category + cols.income + cols.expense + cols.balance,
+    comment: pad + cols.account + cols.detail,
+    category: pad + cols.account + cols.detail + cols.comment,
+    income: pad + cols.account + cols.detail + cols.comment + cols.category + cols.income,
+    expense: pad + cols.account + cols.detail + cols.comment + cols.category + cols.income + cols.expense,
+    balance: pad + cols.account + cols.detail + cols.comment + cols.category + cols.income + cols.expense + cols.balance,
   };
   const width = x.balance + pad;
-  const lines = cardLines(day, o);
   const headTop = HEAD_TOP;
   const bodyTop = headTop + row;
   const footTop = bodyTop + row * (lines.length + 1);
@@ -149,8 +167,12 @@ export function dayCardSvg(day: LedgerDay, o: DayCardOptions, measure: Measure =
   const label = LABEL;
   const y0 = baseline(headTop);
   if (o.multi) add(text('CUENTA', x.account + 6, y0, label));
-  add(text('DETALLE', x.detail + 6, y0, label), text('CATEGORÍA', x.category + 6, y0, label));
-  add(right('ENTRÓ', x.income, y0, label), right('SALIÓ', x.expense, y0, label), right('SALDO RELATIVO', x.balance, y0, label));
+  add(text('DETALLE', x.detail + 6, y0, label));
+  if (has.comment) add(text('COMENTARIO', x.comment + 6, y0, label));
+  add(text('CATEGORÍA', x.category + 6, y0, label));
+  if (has.income) add(right('ENTRÓ', x.income, y0, label));
+  if (has.expense) add(right('SALIÓ', x.expense, y0, label));
+  add(right('SALDO RELATIVO', x.balance, y0, label));
 
   // Primera fila: el saldo inicial; después, cada movimiento con el saldo que deja.
   const rows: Array<CardLine | null> = [null, ...lines];
@@ -164,6 +186,7 @@ export function dayCardSvg(day: LedgerDay, o: DayCardOptions, measure: Measure =
       const ink = l.neutral ? MUTED : INK;
       if (o.multi) add(text(fit(l.account, cols.account - 12, 12, measure), x.account + 6, y, { 'font-size': 12, fill: MUTED }));
       add(text(fit(l.detail, cols.detail - 12, 13, measure), x.detail + 6, y, { fill: ink }));
+      if (l.comment) add(text(fit(l.comment, cols.comment - 12, 12, measure), x.comment + 6, y, { 'font-size': 12, fill: ink }));
       if (l.category) {
         add(el('circle', { cx: x.category + 10, cy: top + row / 2, r: 4, fill: l.category.color }));
         add(text(fit(l.category.name, cols.category - 26, 12, measure), x.category + 20, y, { 'font-size': 12, fill: ink }));

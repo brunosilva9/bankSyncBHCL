@@ -258,6 +258,8 @@ function payrollBatches(rows: Row[], accounts: Array<{ id: number; name: string 
     count: number;
     /** Comentarios distintos puestos a los pagos de la nómina, en el orden de la cartola. */
     comments: string[];
+    /** Los pagos de la nómina, para editar desde el informe el comentario o la categoría de todos a la vez. */
+    ids: number[];
   };
   // Una nómina es un bloque del día del banco (payroll_batch). Por fecha real, en un día pueden quedar nóminas de
   // dos fechas del banco (la de la tarde y la que se cargó de noche): se numeran de nuevo en el orden en que se
@@ -275,11 +277,13 @@ function payrollBatches(rows: Row[], accounts: Array<{ id: number; name: string 
       total: 0,
       count: 0,
       comments: [],
+      ids: [],
       bankDate: r.date,
       bankBatch,
     };
     b.total += r.amount;
     b.count++;
+    b.ids.push(r.id);
     if (r.label && !b.comments.includes(r.label)) b.comments.push(r.label);
     map.set(k, b);
   }

@@ -1,12 +1,26 @@
 import { Fragment, useState, type MouseEvent } from 'react';
-import { fechaParam, qs, type DailyResponse, type DateMode, type DayAccountDetail, type DayDetailResponse, type DayMovement, type DaySummary, type Hito } from '../api';
+import {
+  api,
+  fechaParam,
+  qs,
+  type Category,
+  type DailyResponse,
+  type DateMode,
+  type DayAccountDetail,
+  type DayDetailResponse,
+  type DayMovement,
+  type DaySummary,
+  type Hito,
+} from '../api';
+import { CategorySelect } from '../components/CategorySelect';
 import { CopyButton } from '../components/CopyButton';
 import { DatesSelect } from '../components/DatesSelect';
+import { LabelInput } from '../components/LabelInput';
 import { RangePicker } from '../components/RangePicker';
 import { accountsToCopy, dayCopy } from '../dailyCopy';
 import { useFetch, useShared } from '../data';
 import { addDaysIso, chileDateTime, clp, clpSigned, inChile, presetRange, shortDate, type DateRange } from '../format';
-import { groupDayPayroll, payrollComment, payrollTitle, type DayPayroll } from '../payroll';
+import { groupDayPayroll, payrollTitle, type DayPayroll } from '../payroll';
 import { href, navigate } from '../router';
 import { MovedBadge } from '../components/MovedBadge';
 import { earlierTitle, laterTitle, weekdayDay } from '../seen';
@@ -17,6 +31,35 @@ import { earlierTitle, laterTitle, weekdayDay } from '../seen';
 // cambia, aquí se ve.
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+/** Categoría o comentario de uno o varios movimientos (una nómina), igual que en Movimientos. */
+type Edit = { categoryId?: number | null | 'auto'; label?: string | null };
+type OnEdit = (ids: number[], edit: Edit) => void;
+
+/** El día con la edición ya puesta, para que se vea al instante mientras se guarda. */
+function withEdit(detail: DayDetailResponse, ids: number[], edit: Edit, categories: Category[]): DayDetailResponse {
+  const category = typeof edit.categoryId === 'number' ? categories.find((c) => c.id === edit.categoryId) : undefined;
+  const apply = (m: DayMovement): DayMovement =>
+    !ids.includes(m.id)
+      ? m
+      : {
+          ...m,
+          ...(edit.categoryId !== undefined && edit.categoryId !== 'auto'
+            ? {
+                category_id: edit.categoryId,
+                category_source: 'manual' as const,
+                category_name: category?.name ?? null,
+                category_color: category?.color ?? null,
+                system_key: category?.system_key ?? null,
+              }
+            : {}),
+          ...(edit.label !== undefined ? { label: edit.label, label_source: edit.label ? ('manual' as const) : null } : {}),
+        };
+  return {
+    ...detail,
+    accounts: detail.accounts.map((a) => ({ ...a, entries: a.entries.map((e) => (e.type === 'hito' ? e : { ...e, movement: apply(e.movement) })) })),
+  };
+}
 const hh = (hour: number) => `${String(hour).padStart(2, '0')}:00`;
 
 /** Lo que no cuadra de una cartola: contra la anterior; si es la primera de la cuenta, contra el saldo calculado. */
@@ -51,7 +94,7 @@ export function DailyPage({ params }: { params: Record<string, string> }) {
   const [open, setOpen] = useState<string | null>(params.dia ?? null);
   const setFilters = (patch: Record<string, string | undefined>) => navigate('/diario', { ...range, account: accountId || undefined, ...patch }, true);
 
-  const { data, error, loading } = useFetch<DailyResponse>(`/api/daily${qs({ ...range, accounts: accountId, fecha: fechaParam(dates) })}`);
+  const { data, error, loading, refresh } = useFetch<DailyResponse>(`/api/daily${qs({ ...range, accounts: accountId, fecha: fechaParam(dates) })}`);
   const scopeName = accountId ? (accounts.find((a) => String(a.id) === accountId)?.name ?? 'Cuenta') : 'Todas las cuentas';
   const showAccount = !accountId && accounts.length > 1;
   // Traspasos entre cuentas propias, giros y pagos de la línea, compras con tarjeta por pagar: lo que mueve el
@@ -132,7 +175,7 @@ export function DailyPage({ params }: { params: Record<string, string> }) {
                   {open === d.day && (
                     <tr className="day-detail-row">
                       <td colSpan={showOther ? 8 : 7}>
-                        <DayDetailView summary={d} accountId={accountId} />
+                        <DayDetailView summary={d} accountId={accountId} onChanged={refresh} />
                       </td>
                     </tr>
                   )}
@@ -263,10 +306,19 @@ function ClosingCell({ d, closingHour, lastClosable }: { d: DaySummary; closingH
   );
 }
 
-function DayDetailView({ summary, accountId }: { summary: DaySummary; accountId: string }) {
+function DayDetailView({ summary, accountId, onChanged }: { summary: DaySummary; accountId: string; onChanged: () => void }) {
   const day = summary.day;
-  const { dates } = useShared();
-  const { data, error } = useFetch<DayDetailResponse>(`/api/daily/${day}${qs({ accounts: accountId, fecha: fechaParam(dates) })}`);
+  const { dates, categories, reload: reloadShared } = useShared();
+  const { data, error, setData, refresh } = useFetch<DayDetailResponse>(`/api/daily/${day}${qs({ accounts: accountId, fecha: fechaParam(dates) })}`);
+  // Se ve al instante; después se recarga el día y la lista, porque pasar algo a Traspaso interno (o sacarlo de ahí)
+  // cambia lo que entró y salió.
+  const edit: OnEdit = async (ids, e) => {
+    setData((prev) => prev && withEdit(prev, ids, e, categories));
+    await (ids.length === 1 ? api.patch(`/api/movements/${ids[0]}`, e) : api.post('/api/movements/bulk', { ids, ...e }));
+    if (e.label) reloadShared();
+    refresh();
+    onChanged();
+  };
   if (error) return <p className="error">{error}</p>;
   if (!data) return <p className="muted">Cargando…</p>;
   const active = data.accounts.filter((a) => a.entries.length > 0);
@@ -276,7 +328,7 @@ function DayDetailView({ summary, accountId }: { summary: DaySummary; accountId:
     <div className="day-detail">
       {data.closing && <ClosingSummary closing={data.closing} summary={summary} accountId={accountId} dates={dates} />}
       {active.map((a) => (
-        <AccountTimeline key={a.accountId} day={day} account={a} />
+        <AccountTimeline key={a.accountId} day={day} account={a} onEdit={edit} />
       ))}
       {quiet.length > 0 && (
         <p className="muted small">
@@ -368,7 +420,7 @@ function ClosingSummary({
   );
 }
 
-function AccountTimeline({ day, account: a }: { day: string; account: DayAccountDetail }) {
+function AccountTimeline({ day, account: a, onEdit }: { day: string; account: DayAccountDetail; onEdit: OnEdit }) {
   const { dates } = useShared();
   // Nóminas abiertas, por su primer pago.
   const [open, setOpen] = useState<Set<string>>(new Set());
@@ -398,11 +450,11 @@ function AccountTimeline({ day, account: a }: { day: string; account: DayAccount
         )}
         {groupDayPayroll(a.entries).map((r) =>
           r.type === 'movement' || r.type === 'later' || r.type === 'earlier' ? (
-            <MovementItem key={`${r.type}${r.movement.id}`} m={r.movement} isCard={a.isCard} aside={r.type === 'movement' ? null : r.type} />
+            <MovementItem key={`${r.type}${r.movement.id}`} m={r.movement} isCard={a.isCard} aside={r.type === 'movement' ? null : r.type} onEdit={onEdit} />
           ) : r.type === 'hito' ? (
             <HitoItem key={`h${r.hito.importId}`} hito={r.hito} day={day} dates={dates} />
           ) : (
-            <PayrollItem key={r.key} p={r} isCard={a.isCard} open={open.has(r.key)} onToggle={() => toggle(r.key)} />
+            <PayrollItem key={r.key} p={r} isCard={a.isCard} open={open.has(r.key)} onToggle={() => toggle(r.key)} onEdit={onEdit} />
           ),
         )}
         {!a.isCard && (
@@ -415,11 +467,12 @@ function AccountTimeline({ day, account: a }: { day: string; account: DayAccount
   );
 }
 
-/** Una nómina en una línea, como en Nóminas: se abre para ver cada pago. */
-function PayrollItem({ p, isCard, open, onToggle }: { p: DayPayroll; isCard: boolean; open: boolean; onToggle: () => void }) {
+/** Una nómina en una línea, como en Nóminas: se abre para ver cada pago. El comentario y la categoría van a todos. */
+function PayrollItem({ p, isCard, open, onToggle, onEdit }: { p: DayPayroll; isCard: boolean; open: boolean; onToggle: () => void; onEdit: OnEdit }) {
   const first = p.items[0];
-  const comment = payrollComment(p);
-  const sameCategory = new Set(p.items.map((m) => m.category_name)).size === 1;
+  const ids = p.items.map((m) => m.id);
+  const sameLabel = new Set(p.items.map((m) => m.label ?? '')).size === 1;
+  const sameCategory = new Set(p.items.map((m) => m.category_id)).size === 1;
   return (
     <>
       <li className={`tl-movement tl-payroll${p.aside ? ' tl-later' : ''}`} title={p.aside ? asideTitle(first, p.aside) : undefined}>
@@ -427,22 +480,32 @@ function PayrollItem({ p, isCard, open, onToggle }: { p: DayPayroll; isCard: boo
           <button type="button" className="link" aria-expanded={open} onClick={onToggle}>
             <span aria-hidden="true">{open ? '▾' : '▸'}</span> {payrollTitle(p)}
           </button>
-          {comment && <span className="muted"> · {comment}</span>}
           {p.items.some((m) => m.provisional) ? <span className="badge">provisorio</span> : null}
           {p.aside ? <AsideBadge m={first} aside={p.aside} /> : <MovedBadge items={p.items} />}
         </span>
-        <span className="tl-cat small muted">
-          <span className="dot" style={{ background: (sameCategory && first.category_color) || 'var(--muted)' }} />{' '}
-          {sameCategory ? (first.category_name ?? 'Sin categoría') : '(varias)'}
+        <span className="tl-comment" data-label="Comentario">
+          <LabelInput
+            value={sameLabel ? (first.label ?? '') : ''}
+            placeholder={sameLabel ? 'Comentario' : '(varias)'}
+            fromRule={sameLabel && first.label_source === 'rule'}
+            onCommit={(label) => onEdit(ids, { label })}
+          />
         </span>
-        <span className={`num ${p.net >= 0 ? 'pos' : 'neg'}`}>{clpSigned(p.net)}</span>
+        <span className="tl-cat" data-label="Categoría">
+          <CategorySelect
+            value={sameCategory ? first.category_id : null}
+            placeholder={sameCategory ? undefined : '(varias)'}
+            onChange={(categoryId) => onEdit(ids, { categoryId })}
+          />
+        </span>
+        <span className={`num tl-amount ${p.net >= 0 ? 'pos' : 'neg'}`}>{clpSigned(p.net)}</span>
         {!isCard && (
-          <span className="num muted small" title={p.aside ? 'Se cuenta en otro día: no mueve el saldo de este' : 'Saldo después de la nómina'}>
+          <span className="num muted small tl-after" title={p.aside ? 'Se cuenta en otro día: no mueve el saldo de este' : 'Saldo después de la nómina'}>
             {p.aside ? '—' : clp(p.balanceAfter)}
           </span>
         )}
       </li>
-      {open && p.items.map((m) => <MovementItem key={`m${m.id}`} m={m} isCard={isCard} nested aside={p.aside} />)}
+      {open && p.items.map((m) => <MovementItem key={`m${m.id}`} m={m} isCard={isCard} nested aside={p.aside} onEdit={onEdit} />)}
     </>
   );
 }
@@ -452,7 +515,19 @@ function PayrollItem({ p, isCard, open, onToggle }: { p: DayPayroll; isCard: boo
  * del banco) ya estaba en una cartola de este día, pero el banco lo fechó después; 'earlier' (por fecha real) el
  * banco lo fechó este día, pero es de antes.
  */
-function MovementItem({ m, isCard, nested = false, aside = null }: { m: DayMovement; isCard: boolean; nested?: boolean; aside?: 'later' | 'earlier' | null }) {
+function MovementItem({
+  m,
+  isCard,
+  nested = false,
+  aside = null,
+  onEdit,
+}: {
+  m: DayMovement;
+  isCard: boolean;
+  nested?: boolean;
+  aside?: 'later' | 'earlier' | null;
+  onEdit: OnEdit;
+}) {
   return (
     <li
       className={`tl-movement${m.system_key === 'internal' ? ' internal' : ''}${nested ? ' nested' : ''}${aside ? ' tl-later' : ''}`}
@@ -460,19 +535,21 @@ function MovementItem({ m, isCard, nested = false, aside = null }: { m: DayMovem
     >
       <span className="tl-desc">
         {m.payee_name ? `${m.payee_name} · ${m.description}` : m.description}
-        {m.label && <span className="muted"> · {m.label}</span>}
         {m.provisional ? <span className="badge">provisorio</span> : null}
         {!nested && (aside ? <AsideBadge m={m} aside={aside} /> : <MovedBadge items={[m]} />)}
       </span>
-      <span className="tl-cat small muted">
-        <span className="dot" style={{ background: m.category_color ?? 'var(--muted)' }} /> {m.category_name ?? 'Sin categoría'}
+      <span className="tl-comment" data-label="Comentario">
+        <LabelInput value={m.label ?? ''} placeholder="Comentario" fromRule={m.label_source === 'rule'} onCommit={(label) => onEdit([m.id], { label })} />
       </span>
-      <span className={`num ${m.direction === 'A' ? 'pos' : 'neg'}`}>
+      <span className="tl-cat" data-label="Categoría">
+        <CategorySelect value={m.category_id} source={m.category_source} onChange={(categoryId) => onEdit([m.id], { categoryId })} />
+      </span>
+      <span className={`num tl-amount ${m.direction === 'A' ? 'pos' : 'neg'}`}>
         {m.direction === 'A' ? '+' : '−'}
         {clp(m.amount)}
       </span>
       {!isCard && (
-        <span className="num muted small" title={aside ? 'Se cuenta en otro día: no mueve el saldo de este' : 'Saldo después del movimiento'}>
+        <span className="num muted small tl-after" title={aside ? 'Se cuenta en otro día: no mueve el saldo de este' : 'Saldo después del movimiento'}>
           {aside ? '—' : clp(m.balance_after)}
         </span>
       )}

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { api, fechaParam, qs, type Movement } from '../api';
 import { CategorySelect } from '../components/CategorySelect';
 import { DatesSelect } from '../components/DatesSelect';
@@ -35,7 +35,6 @@ export function MovementsPage({ params }: { params: Record<string, string> }) {
   const [open, setOpen] = useState<Set<string>>(new Set());
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [suggestion, setSuggestion] = useState<Suggestion | null>(null);
-  const [search, setSearch] = useState(params.q ?? '');
 
   const movements = data ?? [];
   const rows = useMemo(() => (groupBatches ? groupPayroll(movements, dates) : movements.map((m) => ({ type: 'single' as const, m }))), [movements, groupBatches, dates]);
@@ -131,14 +130,7 @@ export function MovementsPage({ params }: { params: Record<string, string> }) {
             </option>
           ))}
         </select>
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            setFilter({ q: search || undefined });
-          }}
-        >
-          <input type="search" placeholder="Buscar nombre, comentario…" value={search} onChange={(e) => setSearch(e.target.value)} />
-        </form>
+        <SearchBox value={params.q ?? ''} onSearch={(q) => setFilter({ q })} />
         <label className="check">
           <input type="checkbox" checked={params.excludeInternal === '1'} onChange={(e) => setFilter({ excludeInternal: e.target.checked ? 1 : undefined })} />
           Ocultar traspasos internos y de línea
@@ -244,6 +236,25 @@ export function MovementsPage({ params }: { params: Record<string, string> }) {
         </div>
       )}
     </div>
+  );
+}
+
+/**
+ * La búsqueda, con su propio estado: lo que se escribe no vuelve a dibujar la tabla. Con un mes de movimientos son
+ * cientos de filas, cada una con sus campos, y cada letra tardaba. Filtra con Enter.
+ */
+function SearchBox({ value, onSearch }: { value: string; onSearch: (q: string | undefined) => void }) {
+  const [text, setText] = useState(value);
+  useEffect(() => setText(value), [value]);
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        onSearch(text || undefined);
+      }}
+    >
+      <input type="search" placeholder="Buscar nombre, comentario…" value={text} onChange={(e) => setText(e.target.value)} />
+    </form>
   );
 }
 

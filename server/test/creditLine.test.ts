@@ -19,11 +19,21 @@ const ctacte = cartola(ACC_A, '2026-10-11', -797, [
 ]);
 
 // La misma historia vista desde la línea (cargos y abonos invertidos). Su saldo incluye el sobregiro.
-const line = cartola(LINE, '2026-10-11', -7599, [
-  { date: '2026-10-13', amount: 245, type: 'C', desc: 'Trasp.fondos A Ctacte-l.cred-c.vista' },
-  { date: '2026-10-09', amount: 1427, type: 'A', desc: 'Amortizacion A Linea De Credito' },
-  { date: '2026-10-08', amount: 30, type: 'C', desc: 'Transferencia Desde Linea De Credito' },
-]);
+const lineMovements = [
+  { date: '2026-10-13', amount: 245, type: 'C' as const, desc: 'Trasp.fondos A Ctacte-l.cred-c.vista' },
+  { date: '2026-10-09', amount: 1427, type: 'A' as const, desc: 'Amortizacion A Linea De Credito' },
+  { date: '2026-10-08', amount: 30, type: 'C' as const, desc: 'Transferencia Desde Linea De Credito' },
+];
+const line = cartola(LINE, '2026-10-11', -7599, lineMovements);
+
+// Cartola siguiente de la cuenta corriente: un pago de 300 la deja sobregirada en 1.097. La de la línea del mismo día
+// tiene el saldo de antes, como si no contara ese sobregiro: diría que lo usado es 7.599 − 1.097 = 6.502 y no 6.802.
+const nextCtacte = (payDate: string) =>
+  cartola(ACC_A, '2026-10-20', -1097, [
+    { date: payDate, amount: 300, type: 'C', desc: 'Pago: Proveedor Dos' },
+    { date: '2026-10-13', amount: 245, type: 'A', desc: 'Trasp.fondos A Ctacte-l.cred-c.vista' },
+  ]);
+const nextLine = cartola(LINE, '2026-10-20', -7599, lineMovements);
 
 describe('línea de crédito', () => {
   let db: DB;
@@ -71,6 +81,34 @@ describe('línea de crédito', () => {
     const r = buildReport(db, { from: '2026-10-14', to: '2026-10-20' });
     expect(r.accounts[0].creditAvailableClosing).toBe(1198 - 2000 + 1000);
     expect(r.totals.availableClosing).toBe(401); // girar y amortizar no cambia el disponible
+  });
+
+  it('la primera calibración se hace igual aunque la cuenta esté sobregirada por movimientos fechados después, y avisa', () => {
+    // La cartola de la cuenta corriente del fixture se bajó el 11 con pagos y un giro fechados el 12 y el 13.
+    const r = calibrateFromLineCartola(db, parseCartola(line), 'linea.txt', null);
+    expect(r).toMatchObject({ calibrated: true, used: 6802, previousUsed: null });
+    expect(r.warnings.join(' ')).toMatch(/primera calibración/);
+  });
+
+  it('no recalibra con una cartola bajada con la cuenta sobregirada por movimientos fechados después: solo avisa', () => {
+    calibrateFromLineCartola(db, parseCartola(line), 'linea.txt', null);
+    importCartola(db, parseCartola(nextCtacte('2026-10-21')), 'ctacte2.txt', null);
+    const before = buildReport(db, { from: '2026-10-09', to: '2026-10-13' }).totals.availableClosing;
+
+    const r = calibrateFromLineCartola(db, parseCartola(nextLine), 'linea2.txt', null);
+    expect(r).toMatchObject({ calibrated: false, used: 6802, available: 1198, previousUsed: 6802 });
+    expect(r.warnings[0]).toMatch(/^No se usó para calibrar: .*sobregirada en \$1\.097 .*después del 20\/10\/2026.*diría que lo usado es \$6\.502; la app sigue con \$6\.802/);
+    // Los días anteriores no cambian.
+    expect(buildReport(db, { from: '2026-10-09', to: '2026-10-13' }).totals.availableClosing).toBe(before);
+    expect(db.prepare("SELECT COUNT(*) AS n FROM imports WHERE kind = 'credit_line'").get()).toEqual({ n: 2 });
+  });
+
+  it('recalibra si al bajarla no había movimientos fechados para otro día', () => {
+    calibrateFromLineCartola(db, parseCartola(line), 'linea.txt', null);
+    importCartola(db, parseCartola(nextCtacte('2026-10-20')), 'ctacte2.txt', null);
+    const r = calibrateFromLineCartola(db, parseCartola(nextLine), 'linea2.txt', null);
+    expect(r).toMatchObject({ calibrated: true, used: 6502, previousUsed: 6802 });
+    expect(r.warnings[0]).toMatch(/era \$6\.802 y según esta cartola es \$6\.502; se recalibró/);
   });
 
   it('pide la cartola de la cuenta corriente del mismo día para calibrar', () => {

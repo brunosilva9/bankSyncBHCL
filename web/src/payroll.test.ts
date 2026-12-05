@@ -28,7 +28,7 @@ describe('groupPayroll', () => {
 describe('groupDayPayroll (Diario)', () => {
   const entry = (id: number, kind: string, payroll_batch: number | null, extra: Partial<DayMovement> = {}): DayEntry => ({
     type: 'movement',
-    movement: { id, seq: 0, amount: 10 * id, direction: 'C', description: `Mov ${id}`, kind, counterparty: null, payee_name: null, category_name: null, category_color: null, system_key: null, label: null, balance_after: 1000 - id, provisional: 0, payroll_batch, date: '2026-10-13', first_seen_day: '2026-10-13', first_seen_at: null, real_date: '2026-10-13', real_date_source: 'banco', ...extra },
+    movement: { id, seq: 0, amount: 10 * id, direction: 'C', description: `Mov ${id}`, kind, counterparty: null, payee_name: null, category_id: null, category_source: null, category_name: null, category_color: null, system_key: null, label: null, label_source: null, balance_after: 1000 - id, provisional: 0, payroll_batch, date: '2026-10-13', first_seen_day: '2026-10-13', first_seen_at: null, real_date: '2026-10-13', real_date_source: 'banco', ...extra },
   });
   const pay = (id: number, batch: number, extra: Partial<DayMovement> = {}) => entry(id, 'payroll', batch, extra);
   const hito: DayEntry = { type: 'hito', hito: { importId: 1 } as Hito };

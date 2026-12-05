@@ -49,7 +49,9 @@ El `.txt` no trae el saldo de cada movimiento. Se reconstruye hacia atrás desde
 
 Cada cartola trae los últimos ~45 días, así que se traslapan. Además el archivo no trae un ID por movimiento, y hay movimientos idénticos legítimos (dos pagos del mismo monto el mismo día). Por eso la carga compara **día por día como multiconjunto** y agrega solo lo que falta.
 
-Al final se verifica que el saldo de cada cartola calce con los movimientos cargados. Si no calza, falta una cartola entre medio y se muestra una advertencia.
+Banco de Chile a veces le cambia el **N° de documento** a un movimiento ya informado (un depósito con cheque salió con un número y horas después con otro). Si todo lo demás es igual (fecha, sentido, monto y descripción), es el mismo movimiento y queda el número nuevo. Si una cartola anterior ya lo había dejado dos veces, la siguiente cartola que se importe (más reciente que las otras de ese día) lo junta en uno, con sus comentarios y categoría, y lo avisa.
+
+Los saldos se reconstruyen hacia atrás desde la descarga más reciente (por hora de descarga, no por orden de carga). Por eso un movimiento de más cambia los saldos de los días anteriores. Al final se verifica que el saldo de cada cartola calce con los movimientos cargados. Si no calza, falta una cartola entre medio (o sobra un movimiento) y se muestra una advertencia. Lo que el banco registra después de una descarga con fecha de ese día (los traspasos con la línea de crédito y los intereses de sobregiro suelen aparecer de noche) no estaba en el saldo de esa cartola: se descuenta antes de comparar, siempre que con eso calce exacto, así que no da advertencia ni sale como *No cuadra* en el *Diario*.
 
 ### Categorías, comentarios y reglas
 
@@ -57,7 +59,7 @@ Al final se verifica que el saldo de cada cartola calce con los movimientos carg
 - **Comentario**: texto libre, por ejemplo «Gastos Pedro». Sirve para agrupar gastos que cruzan categorías.
 - **Reglas**: al cambiar la categoría o el comentario de un movimiento, la app ofrece aplicarla a todos los de esa contraparte y a los de próximas cartolas. Las ediciones manuales nunca se pisan.
 
-Se puede categorizar y comentar directamente desde el informe (hojas *Entradas* y *Gastos*, en pantalla; al imprimir no aparecen los controles de edición).
+Se puede categorizar y comentar directamente desde el informe (hojas *Saldos*, *Entradas* y *Gastos*, y la sección *Nóminas* del *Resumen*, en pantalla; al imprimir no aparecen los controles de edición) y desde el día abierto en el *Diario*. En una nómina, el comentario y la categoría van a todos sus pagos; si sus pagos tienen comentarios distintos, el campo dice «(varias)».
 
 En la hoja *Gastos* va primero lo que no tiene categoría, para asignarla rápido. Después siguen las categorías, de la que suma más a la que suma menos. Cada categoría tiene su cabecera arriba y su subtotal abajo, y la hoja cierra con un **resumen por categoría** con el total de lo que salió (el total no se repite al pie de cada página). Al imprimir, la cabecera va siempre junto a sus primeros 4 movimientos: si no caben al final de la página, pasan juntos a la siguiente. Los avisos de cobertura de cartolas (por ejemplo, «la última cartola cargada llega hasta…») se ven en pantalla, pero no salen en el PDF.
 
@@ -67,9 +69,9 @@ La hoja *Saldos* del informe (la segunda) muestra el saldo consolidado, es decir
 
 **Detalle día a día:**
 
-- Cada día es una tarjeta con sus movimientos: cuenta, detalle con su comentario, categoría, lo que entró o salió y el **saldo relativo**, que es el consolidado después de ese movimiento.
+- Cada día es una tarjeta con sus movimientos: cuenta, detalle, comentario, categoría, lo que entró o salió y el **saldo relativo**, que es el consolidado después de ese movimiento. El comentario y la categoría se editan ahí mismo; al imprimir sale el texto (de una nómina, todos sus comentarios distintos).
 - Debajo de cada día va otra tarjeta, **Saldo final por cuenta**: el saldo de cada cuenta al final del día y de qué cartola sale (cuándo se bajó o, si no se sabe, cuándo se subió; o «sin cartola ese día»). Con línea de crédito cuenta el disponible, como en el *Resumen*. La suma es el saldo del día. Sale en los días con movimientos o con alguna cartola.
-- Cada tarjeta tiene su **Copiar imagen**, que copia su foto para pegarla en un chat o un correo. Si el navegador no deja copiar imágenes, la descarga como PNG.
+- Cada tarjeta tiene su **Copiar imagen**, que copia su foto para pegarla en un chat o un correo. Si el navegador no deja copiar imágenes, la descarga como PNG. En la foto del día, el comentario va en su propia columna, y las columnas *Comentario*, *Entró* y *Salió* solo salen si ese día tienen algo.
 - Al final de cada día van lo que entró, lo que salió y el saldo consolidado con que terminó.
 - Cada nómina de Pago Fácil va en una línea.
 - Los traspasos entre cuentas propias no suman ni restan: son un abono en una cuenta y un cargo en otra que se compensan.
@@ -99,7 +101,7 @@ La página **Diario** muestra un día por fila, del más reciente al más antigu
 
 Al abrir un día se ven:
 
-- Sus movimientos en el orden del banco, con el saldo después de cada uno.
+- Sus movimientos en el orden del banco, con su comentario y su categoría (se editan ahí mismo, como en *Movimientos*) y el saldo después de cada uno.
 - Cada cartola justo después de su último movimiento, con la hora en que se descargó (si se sabe) y la hora en que se subió.
 - Cada nómina de Pago Fácil en una línea, como en *Nóminas*: cuántos pagos, el total y el saldo después del último. Se abre para ver cada pago. Una nómina de un solo pago va como un movimiento más.
 - Por fecha real (ver *Fechas*), lo hecho ese día que el banco fechó después va al final del día y suma, con «banco: lun 23». Lo que el banco fechó ese día pero es de antes se ve atenuado y sin sumar, con «se contó el vie 20».
@@ -136,10 +138,13 @@ Un traspaso desde o hacia una cuenta propia que no se carga (por ejemplo, otro b
 
 ### Línea de crédito
 
-La línea de crédito es otra cuenta en el banco, pero cada giro ("Transferencia Desde Linea De Credito", "Trasp.fondos A Ctacte-l.cred") y cada amortización ("Amortizacion A Linea De Credito") aparece también en la cuenta corriente. Por eso, con el **cupo** y un **punto de calibración**, el uso de la línea se sigue solo con la cartola de la cuenta corriente.
+La línea de crédito es otra cuenta en el banco, pero cada giro ("Transferencia Desde Linea De Credito") y cada amortización ("Amortizacion A Linea De Credito") aparece también en la cuenta corriente. Por eso, con el **cupo** y un **punto de calibración**, el uso de la línea se sigue solo con la cartola de la cuenta corriente.
+
+La primera vez que aparece, el banco suele llamar al giro o a la amortización "Trasp.fondos A Ctacte-l.cred-c.vista", y en la cartola siguiente le pone su nombre final. Es el mismo movimiento (misma fecha y monto), así que se carga una sola vez. Las bases cargadas antes de reconocer la amortización renombrada se arreglan solas al abrir la app.
 
 - En *Configuración → Cuentas* se define el cupo, y se puede calibrar escribiendo el disponible que muestra el banco (en la cartola Excel aparece como «Línea de Crédito»).
 - También se puede calibrar importando la cartola `.txt` de la línea, descargada el mismo día que la de la cuenta corriente. Se reconoce sola y no carga movimientos. Su saldo incluye el sobregiro de la cuenta corriente, así que lo usado es |saldo línea| − sobregiro.
+  - Si al bajarla la cuenta corriente estaba sobregirada por pagos hechos después del horario de corte (fechados para otro día), la cartola de la línea no siempre cuenta todo el sobregiro. En ese caso **no se usa para recalibrar**, para no cambiar el disponible de los días ya enviados: la app avisa qué diría la cartola y sigue con lo que calculaba. Para recalibrar, baja las dos juntas cuando no haya nada fechado para otro día, por ejemplo de día. La primera calibración se hace igual, con aviso.
 - El informe muestra el **disponible = saldo + línea disponible**. Girar o amortizar solo mueve plata entre la línea y la cuenta corriente, así que no cuenta como entrada ni como salida.
 
 ### BancoEstado
@@ -178,7 +183,7 @@ Al subir uno de estos archivos, la app responde qué reconoció. Las cartolas en
 
 ### Fechas
 
-El `.txt` y el `.xls` traen solo la fecha contable, sin hora. Lo que se hace después del horario de corte del banco, en fin de semana o feriado aparece con fecha del día hábil siguiente, aunque ya salga en la cartola de ese mismo día: una transferencia del sábado ya está en la cartola del sábado, pero con fecha del lunes. El orden dentro de un mismo día sí es el real. Por eso los atajos de fecha del informe incluyen 7 días hacia adelante.
+El `.txt` y el `.xls` traen solo la fecha contable, sin hora. Lo que se hace después del horario de corte del banco, en fin de semana o feriado aparece con fecha del día hábil siguiente, aunque ya salga en la cartola de ese mismo día: una transferencia del sábado ya está en la cartola del sábado, pero con fecha del lunes. El orden dentro de un mismo día sí es el real. Por eso los atajos de fecha del informe, salvo *Hoy*, incluyen 7 días hacia adelante. El informe abre en *Hoy*.
 
 **Fecha real (por defecto).** Cada movimiento recuerda el día, y la hora de descarga si se sabe, de la primera cartola que lo trajo. Si ese día es anterior a la fecha del banco, es su fecha real. Toda la app va por fecha real: el *Diario*, el informe, *Movimientos*, *Nóminas*, *Copiar* y el cierre de las 02:00. Lo hecho el viernes en la noche cuenta el viernes, aunque el banco lo feche el lunes.
 

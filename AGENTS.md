@@ -240,6 +240,44 @@ la primera casilla libre es la siguiente tarea.
 
 ### Hecho
 
+- **Avisos de "no calza" por cobros que el banco registra después de la descarga.** Banco de Chile registra de noche, con
+      la fecha del día, los traspasos con la línea y los intereses de sobregiro; la cartola de la tarde ya traía pagos
+      fechados al día hábil siguiente, así que la app los ordenaba antes de su ancla y esa cartola "no calzaba" (11 avisos
+      en la base real, y 3 *No cuadra* en el *Diario* que no se emparejaban). `appearedAfterDownload` (`domain/seen.ts`)
+      suma lo que la app pone antes del ancla, dentro del rango de la cartola, y se vio por primera vez después de
+      descargarla; `checkBalances` y `hitosOf` lo descuentan. Decide el saldo (solo si con eso calza exacto), porque en
+      las bases de antes la primera vez que se vio de un giro renombrado es la de la cartola con el nombre final. Tests
+      en `server/test/importer.test.ts` y `daily.test.ts`.
+
+- **Depósito con cheque cargado dos veces porque Banco de Chile le cambió el N° de documento** (`5551230` en la
+      descarga de la tarde, `55512230` en la de la noche). Como el saldo se reconstruye hacia atrás desde la última
+      cartola, el abono de más bajó en ese monto el saldo de los días anteriores. `importCartola` hace una segunda
+      pasada (solo Banco de Chile) por sentido, monto y descripción sin el N° de documento, y queda el número de la
+      descarga más reciente. Si ya había quedado dos veces, una cartola que es la descarga más reciente del día
+      (`lastWordOn`: día completo, sin otra carga con `observed_at` posterior) junta el repetido en el que trae
+      (`absorbDuplicate`, el mismo de `mergeRenamedLineMoves`) y lo avisa. `recomputeBalances` toma como última la de
+      hora de descarga más tardía, no la última cargada: reimportar la cartola de la tarde corría todos los saldos.
+      Paso intermedio hasta el reconciliador de la fase 1. Tests en `server/test/importer.test.ts`.
+
+- **Comentario y categoría editables en el *Diario*, en el detalle día a día de *Saldos* y en la sección *Nóminas* del
+      *Resumen***, con el comentario en su propia columna (`LabelInput` y `CategorySelect`, como en *Movimientos*; una
+      nómina, en todos sus pagos).
+      - `dayDetail` manda además `category_id`, `category_source` y `label_source`.
+      - Cada nómina de `buildReport` trae los `ids` de sus pagos. El *Resumen* los busca en los movimientos del detalle
+        día a día; la categoría no se imprime.
+      - En el informe, `saveEdit` aplica la edición en las tres listas (*Saldos*, *Entradas*, *Gastos*) y las recarga.
+        `CommentField` y `CategoryField` (`ReportPage.tsx`) son los campos de *Saldos* y del *Resumen*.
+      - La foto del día (`dayCardSvg`) lleva el comentario en su propia columna. *Comentario*, *Entró* y *Salió* no ocupan
+        espacio si ese día no tienen nada.
+      - El chip de fecha movida (`.badge.moved`) es más chico que los otros.
+      - El informe abre en el atajo *Hoy* (`presetRange('today')`: solo hoy, sin la semana a futuro de los otros).
+      - Tests: `DailyPage.test.tsx`, `ReportPage.test.tsx`, `ledgerImage.test.ts`, `format.test.ts` y `report.test.ts`.
+
+- **Búsqueda de *Movimientos* sin demora al escribir.** El texto vivía en el estado de la página, así que cada letra
+      volvía a dibujar la tabla entera: con un mes de movimientos son ~1.000 filas, cada una con su comentario, su
+      categoría y su fecha real. `SearchBox` (`MovementsPage.tsx`) tiene su propio estado y sigue filtrando con Enter.
+      Test en `web/src/pages/MovementsPage.test.tsx`: escribir no vuelve a dibujar las filas.
+
 - **Fecha real a mano** (fase 2). En *Movimientos*, por fecha real, la fecha es un selector
       (`web/src/components/RealDateSelect.tsx`) con los días en que pudo pasar el movimiento.
       - `realDateWindows` en `domain/seen.ts` calcula esos días. Lo más temprano es el día hábil anterior a la
@@ -358,11 +396,28 @@ la primera casilla libre es la siguiente tarea.
       Firmas para Banco de Chile, BancoEstado (empresa/persona: cuenta, línea, tarjeta) y Banco Falabella
       (cuenta, línea, CMR). Lo que ya se importaba sigue por el mismo camino. `.xls` con SheetJS 0.20.3.
       Red de seguridad con archivos reales: `npm run check:real`.
-- **Giros de la línea duplicados por cambio de redacción.** Banco de Chile informa el giro automático
-      como `Trasp.fondos A Ctacte-l.cred-c.vista` y en la cartola siguiente el mismo giro como
-      `Transferencia Desde Linea De Credito`. El importador los compara como uno solo (`SAME_MOVEMENT` en
-      `server/src/domain/importer.ts`) y deja la redacción más reciente. Si aparece otro renombre del banco,
-      se agrega ahí. Test en `server/test/importer.test.ts`.
+- **Giros y amortizaciones de la línea duplicados por cambio de redacción.** Banco de Chile informa el traspaso
+      automático con la línea la primera vez como `Trasp.fondos A Ctacte-l.cred-c.vista` y en la cartola siguiente
+      con su nombre final: el giro (abono) como `Transferencia Desde Linea De Credito` y la amortización (cargo) como
+      `Amortizacion A Linea De Credito`. El importador los compara como uno solo y deja la redacción más reciente
+      (`matchingDescription` en `server/src/domain/importer.ts`). No hay lista de nombres: todo lo que
+      `classifyDescription` da como `credit_line` se compara por fecha, sentido y monto, así que otro renombre del banco
+      no duplica nada.
+      - Primero se toleró solo el renombre del giro, que era el único que se había visto. La amortización llegó con
+        el nombre provisorio desde el 20/11 y quedó dos veces. `mergeRenamedLineMoves` (en
+        `migrate`, cada vez que se abre una base) junta los pares de la misma cuenta, fecha, sentido y monto cuya
+        redacción provisoria se cargó antes que la final. Pasa la fecha real, la primera vez que se vio, las ediciones
+        manuales y las anclas, y rehace saldos y línea.
+      - En la base real, eso arregló el saldo contra el banco: el *Diario* ya no marca *No cuadra* por las
+        amortizaciones repetidas.
+      - Una cartola de la línea bajada de noche, con la cuenta sobregirada por pagos fechados al día siguiente, contó
+        solo parte del sobregiro: lo usado quedó más bajo, y al recalibrar cambió el disponible de los días ya enviados.
+        Con todas las demás cartolas de la línea, la fórmula cuadra. Por eso, si ya hay calibración,
+        `calibrateFromLineCartola` no recalibra cuando la cuenta estaba sobregirada y el movimiento más reciente de su
+        cartola es de un día posterior a la descarga (`calibrated: false`). En ese caso solo avisa qué diría la cartola.
+        Con las cartolas reales habría saltado tres, y solo una estaba mal; las otras no hacen falta, porque las bajadas
+        siguientes calibran. La primera calibración se hace igual, con aviso.
+      - Tests en `server/test/importer.test.ts` y `server/test/creditLine.test.ts`.
 - **Separar nóminas a mano.** `movements.payroll_split_after` marca el último pago de una nómina;
       `recomputePayrollBatches` abre una nómina nueva en ese pago (recorre de abajo hacia arriba).
       `POST /api/movements/:id/payroll-split` y botones *Cortar aquí* / *Unir con la de abajo* en
