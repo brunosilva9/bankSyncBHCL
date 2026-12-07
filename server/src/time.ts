@@ -21,6 +21,19 @@ export function chileParts(ms: number): { day: string; hour: number; minute: num
 export const chileDay = (ms: number = Date.now()) => chileParts(ms).day;
 
 /**
+ * Hora de Chile a la que termina el día para la app: las 02:00. Lo que se hace o aparece en una cartola antes de esa
+ * hora es del día anterior: una transferencia hecha pasada la medianoche, o una cartola que no se bajó a tiempo, son
+ * del día que se estaba terminando. Por eso el cierre diario es a esta hora (ver closingHour en config.ts).
+ */
+export const DAY_END_HOUR = 2;
+
+/** Día al que pertenece un instante: el de Chile o, antes de las 02:00, el anterior. */
+export function workDayOf(ms: number): string {
+  const { day, hour } = chileParts(ms);
+  return hour < DAY_END_HOUR ? addDays(day, -1) : day;
+}
+
+/**
  * Instante (ms) de una hora de Chile "YYYY-MM-DD HH:MM", como la de descarga que anota BancoEstado. En Chile es
  * UTC−4, o UTC−3 en horario de verano: se prueba cuál calza. La hora que se repite al volver al horario de
  * invierno da la primera vez; la que no existe al pasar al de verano (00:00 a 00:59) se lee con la hora de

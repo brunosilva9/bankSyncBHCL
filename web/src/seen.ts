@@ -25,6 +25,20 @@ const seenTime = (m: Dated, day: string) => {
   return at.day === day ? at.time : null;
 };
 
+/** Hora a la que termina el día (DAY_END_HOUR en server/src/time.ts): lo que aparece antes es del día anterior. */
+const DAY_END = '02:00';
+
+/** Día en que cuenta una cartola de ese día y esa hora (HH:MM, o null si no se sabe). */
+const countedDay = (day: string, time: string | null) => (time !== null && time < DAY_END ? addDaysIso(day, -1) : day);
+
+/** " (antes de las 02:00, cuenta como del dom 15/11/2026)", si una cartola de esa hora cuenta el día anterior. */
+const dayBeforeNote = (day: string, time: string | null) => {
+  const counted = countedDay(day, time);
+  return counted === day ? '' : ` (antes de las ${DAY_END}, cuenta como del ${shortDate(counted, true)})`;
+};
+
+const NEXT_BUSINESS_DAY = 'lo que se hace de noche, en fin de semana o en feriado pasa al día hábil siguiente.';
+
 /** Por qué tiene otra fecha real, para el detalle de la insignia. */
 export function movedTitle(m: Dated): string {
   const real = movedFrom(m);
@@ -32,12 +46,14 @@ export function movedTitle(m: Dated): string {
   const bank = shortDate(m.date, true);
   if (m.real_date_source === 'manual') return `Fecha real corregida a mano: ${shortDate(real, true)}. El banco lo fechó el ${bank}.`;
   if (m.real_date_source === 'banco') return `El banco primero lo informó con fecha del ${shortDate(real, true)} y después lo pasó al ${bank}.`;
+  // Apareció en una cartola bajada pasada la medianoche: es del día anterior.
+  const seen = m.first_seen_at ? inChile(m.first_seen_at) : null;
+  if (seen && countedDay(seen.day, seen.time) === real && seen.day !== real) {
+    return `Ya aparecía en la cartola del ${shortDate(seen.day, true)} de las ${seen.time}${dayBeforeNote(seen.day, seen.time)}. El banco lo fechó el ${bank}: ${NEXT_BUSINESS_DAY}`;
+  }
   // La hora es la de la descarga o, en lo cargado antes de guardarla, la de subida: en las dos ya aparecía.
   const time = seenTime(m, real);
-  return (
-    `Ya aparecía en la cartola del ${shortDate(real, true)}${time ? ` de las ${time}` : ''}, pero el banco lo fechó el ${bank}: ` +
-    'lo que se hace de noche, en fin de semana o en feriado pasa al día hábil siguiente.'
-  );
+  return `Ya aparecía en la cartola del ${shortDate(real, true)}${time ? ` de las ${time}` : ''}, pero el banco lo fechó el ${bank}: ${NEXT_BUSINESS_DAY}`;
 }
 
 /** El porqué y en qué día se cuenta, según las fechas que se están usando. */
@@ -85,14 +101,15 @@ export function realDateTitle(m: Placeable): string {
   if (!w) return '';
   const parts = [`Fecha real: el día en que pasó. El banco lo fechó el ${shortDate(m.date, true)}.`];
   if (w.before) {
-    const time = w.before.at ? inChile(w.before.at) : null;
-    parts.push(`No aparecía en la cartola del ${shortDate(w.before.day, true)}${time?.day === w.before.day ? ` de las ${time.time}` : ''}: pasó después.`);
+    const at = w.before.at ? inChile(w.before.at) : null;
+    const time = at?.day === w.before.day ? at.time : null;
+    parts.push(`No aparecía en la cartola del ${shortDate(w.before.day, true)}${time ? ` de las ${time}` : ''}${dayBeforeNote(w.before.day, time)}: pasó después.`);
   } else {
     parts.push('Lo más temprano es el día hábil anterior: el banco pasa al siguiente lo que se hace de noche, en fin de semana o en feriado.');
   }
-  if (m.first_seen_day && m.first_seen_day <= w.max) {
-    const time = seenTime(m, m.first_seen_day);
-    parts.push(`Ya aparecía en la del ${shortDate(m.first_seen_day, true)}${time ? ` de las ${time}` : ''}.`);
+  const time = m.first_seen_day ? seenTime(m, m.first_seen_day) : null;
+  if (m.first_seen_day && countedDay(m.first_seen_day, time) <= w.max) {
+    parts.push(`Ya aparecía en la del ${shortDate(m.first_seen_day, true)}${time ? ` de las ${time}` : ''}${dayBeforeNote(m.first_seen_day, time)}.`);
   }
   if (m.real_date_source === 'manual') parts.push('Corregida a mano.');
   return parts.join(' ');

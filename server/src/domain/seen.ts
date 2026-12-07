@@ -10,7 +10,7 @@
 // de los días en que pudo pasar: ver realDateWindows). Lo automático solo la baja, así que no cambia una fecha
 // manual, salvo que una cartola muestre que el movimiento ya existía antes: entonces esa fecha manual no pudo ser.
 import type { DB } from '../db.js';
-import { addDays, chileDay, chileInstant } from '../time.js';
+import { addDays, chileDay, chileInstant, workDayOf } from '../time.js';
 
 /** De dónde salió la hora de descarga: el archivo la anota, es la última modificación del archivo o la de subida. */
 export type ObservedSource = 'banco' | 'archivo' | 'subida';
@@ -36,8 +36,21 @@ export function observedOf(day: string, downloadedAt: string | null, fileModifie
   return { day, at: null, source: null };
 }
 
-/** Fecha real de un movimiento nuevo: la del banco, o el día en que se vio si es anterior. */
-export const realDateOf = (date: string, seenDay: string) => (seenDay < date ? { day: seenDay, source: 'observada' } : { day: date, source: 'banco' });
+/**
+ * Día en que se cuenta lo que ya estaba en una cartola: el de la descarga o, si se bajó antes de las 02:00, el
+ * anterior (ver DAY_END_HOUR en time.ts). Sin hora de descarga, el que dice el archivo.
+ */
+export function seenDayOf(day: string, at: string | null): string {
+  const ms = at ? Date.parse(at) : NaN;
+  // La hora tiene que ser de ese día: al juntar dos versiones de un movimiento se queda el más temprano de cada uno.
+  return !Number.isNaN(ms) && chileDay(ms) === day ? workDayOf(ms) : day;
+}
+
+/** Fecha real de un movimiento nuevo: la del banco, o el día en que se vio (con la hora de descarga) si es anterior. */
+export function realDateOf(date: string, seenDay: string, seenAt: string | null = null) {
+  const day = seenDayOf(seenDay, seenAt);
+  return day < date ? { day, source: 'observada' } : { day: date, source: 'banco' };
+}
 
 /** Sentencias para anotar que un movimiento ya existía un día: solo bajan la primera vez y la fecha real. */
 export function seenStatements(db: DB) {
@@ -52,10 +65,10 @@ export function seenStatements(db: DB) {
     UPDATE movements SET real_date = @day, real_date_source = @source
     WHERE id = @id AND @day < COALESCE(real_date, date)`);
   return {
-    /** Estaba en una cartola descargada ese día (y a esa hora, si se sabe). */
+    /** Estaba en una cartola descargada ese día (y a esa hora, si se sabe: antes de las 02:00 cuenta el día anterior). */
     seen(id: number, day: string, at: string | null) {
       firstSeen.run({ id, day, at });
-      realDate.run({ id, day, source: 'observada' });
+      realDate.run({ id, day: seenDayOf(day, at), source: 'observada' });
     },
     /** El banco le dio esa fecha (otra versión del mismo movimiento). */
     dated(id: number, day: string, source: string = 'banco') {
@@ -133,6 +146,7 @@ export interface RealDateWindow {
  * - No aparecía en la descarga anterior de su cuenta, así que pasó después: ese mismo día, más tarde, o después.
  * - Ya aparecía en la primera cartola que lo trajo, así que pasó ese día o antes; y tampoco después de una fecha
  *   anterior que le haya dado el banco.
+ * Una descarga de antes de las 02:00 cuenta como del día anterior, en los dos límites (ver seenDayOf).
  * Solo cuentan las descargas que traen todo lo que ya pasó en la cuenta: no una cartola consolidada de BancoEstado,
  * que trae solo su período. Las tarjetas no tienen ventana: su fecha es la de la compra.
  */
@@ -153,7 +167,7 @@ export function realDateWindows(db: DB, movements: Placeable[]): Array<RealDateW
   return movements.map((m) => {
     if (cards.has(m.account_id)) return null;
     const known = m.real_date_source === 'manual' ? m.date : (m.real_date ?? m.date);
-    const max = [m.date, m.first_seen_day ?? m.date, known].sort()[0];
+    const max = [m.date, m.first_seen_day ? seenDayOf(m.first_seen_day, m.first_seen_at) : m.date, known].sort()[0];
     let min = previousBusinessDay(m.date);
     let before: RealDateWindow['before'] = null;
     if (m.first_seen_day) {
@@ -165,8 +179,8 @@ export function realDateWindows(db: DB, movements: Placeable[]): Array<RealDateW
           (d.day < m.first_seen_day! || (d.day === m.first_seen_day && d.at !== null && m.first_seen_at !== null && d.at < m.first_seen_at)),
       );
       const last = earlier.sort((a, b) => a.day.localeCompare(b.day) || (a.at ?? '').localeCompare(b.at ?? '')).at(-1);
-      if (last && last.day >= min) {
-        min = last.day;
+      if (last && seenDayOf(last.day, last.at) >= min) {
+        min = seenDayOf(last.day, last.at);
         before = { day: last.day, at: last.at };
       }
     }
@@ -232,4 +246,25 @@ export function backfillFirstSeen(db: DB) {
              real_date = CASE WHEN first_seen_day < date THEN first_seen_day ELSE date END,
              real_date_source = CASE WHEN first_seen_day < date THEN 'observada' ELSE 'banco' END
            WHERE real_date IS NULL`);
+}
+
+/**
+ * Bases de antes de que el día terminara a las 02:00: lo visto en una cartola bajada pasada la medianoche quedó con
+ * fecha real del día de la descarga. Pasa al anterior, como al importar ahora (seenDayOf). Solo baja fechas, así que
+ * correrlo de nuevo no cambia nada. Devuelve cuántos movimientos cambió.
+ */
+export function backfillDayEnd(db: DB): number {
+  const rows = db
+    .prepare('SELECT id, date, real_date, first_seen_day, first_seen_at FROM movements WHERE first_seen_day IS NOT NULL AND first_seen_at IS NOT NULL')
+    .all() as Array<{ id: number; date: string; real_date: string | null; first_seen_day: string; first_seen_at: string }>;
+  const { dated } = seenStatements(db);
+  let changed = 0;
+  for (const m of rows) {
+    const day = seenDayOf(m.first_seen_day, m.first_seen_at);
+    if (day < (m.real_date ?? m.date)) {
+      dated(m.id, day, 'observada');
+      changed++;
+    }
+  }
+  return changed;
 }

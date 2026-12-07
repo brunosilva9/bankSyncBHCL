@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { DAY_END_HOUR } from './time.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '..', '..');
@@ -20,13 +21,14 @@ export const config = {
   trustProxy: process.env.TRUST_PROXY ?? 'loopback',
   /**
    * Hora de Chile (0 a 23) a la que el servidor cierra solo el día anterior (ver domain/closing.ts). Con
-   * CIERRE_HORA=no no cierra solo; se puede cerrar a mano con npm run cierre.
+   * CIERRE_HORA=no no cierra solo; se puede cerrar a mano con npm run cierre. Por defecto, la hora en que termina
+   * el día (DAY_END_HOUR, 02:00): más temprano, lo que llegue antes de esa hora entra después del cierre de su día.
    */
   closingHour: parseClosingHour(process.env.CIERRE_HORA),
 };
 
 function parseClosingHour(v: string | undefined): number | null {
-  if (v === undefined || v.trim() === '') return 2;
+  if (v === undefined || v.trim() === '') return DAY_END_HOUR;
   if (v.trim().toLowerCase() === 'no') return null;
   const hour = Number(v);
   if (!Number.isInteger(hour) || hour < 0 || hour > 23) throw new Error(`CIERRE_HORA debe ser una hora de 0 a 23, o "no" (es "${v}")`);

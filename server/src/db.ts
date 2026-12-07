@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import Database from 'better-sqlite3-multiple-ciphers';
 import { mergeRenamedLineMoves, orderByBankBalance } from './domain/importer.js';
-import { backfillFirstSeen } from './domain/seen.js';
+import { backfillDayEnd, backfillFirstSeen } from './domain/seen.js';
 
 export type DB = Database.Database;
 
@@ -232,6 +232,8 @@ function migrate(db: DB) {
   if (added.has('movements.real_date') || db.prepare('SELECT 1 FROM movements WHERE real_date IS NULL LIMIT 1').get()) {
     db.transaction(() => backfillFirstSeen(db))();
   }
+  // Lo que apareció en una cartola bajada antes de las 02:00 es del día anterior (ver seenDayOf en domain/seen.ts).
+  db.transaction(() => backfillDayEnd(db))();
   // Amortizaciones de la línea cargadas dos veces por un cambio de redacción del banco (ver matchingDescription en importer.ts).
   db.transaction(() => mergeRenamedLineMoves(db))();
   // BancoEstado: el orden dentro del día según el saldo que da el banco en cada movimiento (ver orderByBankBalance).

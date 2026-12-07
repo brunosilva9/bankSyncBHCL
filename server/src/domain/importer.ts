@@ -247,7 +247,7 @@ export function importCartola(db: DB, parsed: ParsedCartola, filename: string, u
 
       for (const { m, seq } of toInsert) {
         const c = classifyDescription(m.description);
-        const real = realDateOf(date, observed.day);
+        const real = realDateOf(date, observed.day, observed.at);
         const id = Number(
           insert.run(
             account.id,

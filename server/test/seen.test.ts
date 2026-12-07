@@ -221,6 +221,70 @@ describe('fecha real a mano: entre qué días pudo pasar', () => {
   });
 });
 
+describe('el día termina a las 02:00', () => {
+  // La cartola del lunes bajada pasada la medianoche del domingo: lo que trae es del domingo, aunque el banco lo feche el lunes.
+  const at = (local: string) => chileInstant(local)!;
+  const downloaded = (local: string): SeenOptions => ({ fileModified: at(local), now: LATER.now });
+  const realOf = (db: DB) => real(db).map((m) => [m.description, m.real_date, m.real_date_source]);
+  let db: DB;
+  beforeEach(() => {
+    db = testDb();
+    load(db, friday, 'vie.txt', downloaded('2026-11-13 22:00'));
+  });
+
+  it('lo que aparece en una cartola bajada antes de las 02:00 es del día anterior; desde las 02:00, del día', () => {
+    load(db, monday, 'lun.txt', downloaded('2026-11-16 01:59'));
+    expect(realOf(db)).toEqual([
+      ['Traspaso De: Cliente Uno', '2026-11-13', 'banco'],
+      ['Traspaso A: Proveedor Sabado', '2026-11-15', 'observada'],
+      ['Pago: Proveedor Lunes', '2026-11-15', 'observada'],
+    ]);
+    // El primer día que se vio sigue siendo el de la cartola.
+    expect(real(db).at(-1)!.first_seen_day).toBe('2026-11-16');
+
+    const other = testDb();
+    load(other, friday, 'vie.txt', downloaded('2026-11-13 22:00'));
+    load(other, monday, 'lun.txt', downloaded('2026-11-16 02:00'));
+    expect(realOf(other).map((m) => m[1])).toEqual(['2026-11-13', '2026-11-16', '2026-11-16']);
+  });
+
+  it('también si ya estaba cargado y la cartola de la madrugada se sube después', () => {
+    load(db, monday, 'lun.txt', downloaded('2026-11-16 10:00'));
+    expect(realOf(db).at(-1)).toEqual(['Pago: Proveedor Lunes', '2026-11-16', 'banco']);
+    load(db, monday, 'lun-madrugada.txt', downloaded('2026-11-16 01:30'));
+    expect(realOf(db).at(-1)).toEqual(['Pago: Proveedor Lunes', '2026-11-15', 'observada']);
+  });
+
+  it('en la fecha real a mano, una descarga de la madrugada también cuenta como del día anterior', () => {
+    // Bajada el sábado a la 01:00 sin el pago, y el lunes a las 07:00 con él: pudo pasar desde el viernes.
+    load(db, cartola(ACC_A, '2026-11-14', 1000, [{ date: '2026-11-13', amount: 1000, type: 'A', desc: 'Traspaso De: Cliente Uno' }]), 'sab.txt', downloaded('2026-11-14 01:00'));
+    load(db, monday, 'lun.txt', downloaded('2026-11-16 01:30'));
+    const rows = db.prepare('SELECT account_id, description, date, real_date, real_date_source, first_seen_day, first_seen_at FROM movements').all() as Array<
+      Placeable & { description: string }
+    >;
+    const pago = rows.findIndex((r) => r.description === 'Pago: Proveedor Lunes');
+    expect(realDateWindows(db, rows)[pago]).toEqual({ min: '2026-11-13', max: '2026-11-15', before: { day: '2026-11-14', at: '2026-11-14T04:00:00.000Z' } });
+  });
+
+  it('una base de antes se corrige al abrirla, sin tocar lo que ya se corrigió a mano', () => {
+    const file = path.join(os.tmpdir(), `syncbanks-test-${crypto.randomUUID()}.db`);
+    const old = openDb(file, 'clave-de-prueba');
+    load(old, friday, 'vie.txt', downloaded('2026-11-13 22:00'));
+    load(old, monday, 'lun.txt', downloaded('2026-11-16 00:40'));
+    old.exec(`UPDATE movements SET real_date = date, real_date_source = 'banco';
+              UPDATE movements SET real_date = '2026-11-14', real_date_source = 'manual' WHERE description LIKE '%Sabado'`);
+    old.close();
+
+    const db2 = openDb(file, 'clave-de-prueba');
+    expect(realOf(db2)).toEqual([
+      ['Traspaso De: Cliente Uno', '2026-11-13', 'banco'],
+      ['Traspaso A: Proveedor Sabado', '2026-11-14', 'manual'],
+      ['Pago: Proveedor Lunes', '2026-11-15', 'observada'],
+    ]);
+    db2.close();
+  });
+});
+
 describe('API', () => {
   const store = testStore();
   const app = createApp(store, { production: false, sessionDays: 1 });

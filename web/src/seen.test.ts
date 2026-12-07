@@ -31,6 +31,15 @@ describe('fecha real', () => {
     expect(earlierTitle(moved).endsWith(`Por fecha real se cuenta el ${sat}.`)).toBe(true);
   });
 
+  it('lo que apareció en una cartola bajada antes de las 02:00 dice que cuenta como del día anterior', () => {
+    // La cartola del lunes 16 bajada a las 00:40 (UTC−3): cuenta el domingo 15.
+    const lateNight = { ...moved, real_date: '2026-11-15', first_seen_at: '2026-11-16T03:40:00.000Z' };
+    expect(movedTitle(lateNight)).toBe(
+      `Ya aparecía en la cartola del ${mon} de las 00:40 (antes de las 02:00, cuenta como del ${shortDate('2026-11-15', true)}). ` +
+        `El banco lo fechó el ${mon}: lo que se hace de noche, en fin de semana o en feriado pasa al día hábil siguiente.`,
+    );
+  });
+
   it('la insignia dice la otra fecha: por fecha real, la del banco; por la del banco, el día real', () => {
     expect(movedBadgeText(moved, 'real')).toBe(`banco: ${weekdayDay('2026-11-16')}`);
     expect(movedBadgeText(moved, 'banco')).toBe(`↶ ${weekdayDay('2026-11-14')}`);
@@ -68,6 +77,22 @@ describe('fecha real a mano', () => {
     expect(realDateTitle({ ...friday, real_date_window: { min: '2026-11-12', max: '2026-11-13', before: null } })).toBe(
       `Fecha real: el día en que pasó. El banco lo fechó el ${day('2026-11-13')}. Lo más temprano es el día hábil anterior: el banco pasa al ` +
         'siguiente lo que se hace de noche, en fin de semana o en feriado. Corregida a mano.',
+    );
+  });
+
+  it('una cartola bajada antes de las 02:00 cuenta como del día anterior, y lo dice', () => {
+    // No aparecía en la del sábado a la 01:00 (cuenta el viernes) y ya aparecía en la del lunes a las 01:30 (cuenta el domingo).
+    const lateNight: Placeable = {
+      ...monday,
+      first_seen_at: '2026-11-16T04:30:00.000Z',
+      real_date: '2026-11-15',
+      real_date_source: 'observada',
+      real_date_window: { min: '2026-11-13', max: '2026-11-15', before: { day: '2026-11-14', at: '2026-11-14T04:00:00.000Z' } },
+    };
+    expect(realDateTitle(lateNight)).toBe(
+      `Fecha real: el día en que pasó. El banco lo fechó el ${mon}. No aparecía en la cartola del ${sat} de las 01:00 (antes de las 02:00, ` +
+        `cuenta como del ${day('2026-11-13')}): pasó después. Ya aparecía en la del ${mon} de las 01:30 (antes de las 02:00, cuenta como del ` +
+        `${day('2026-11-15')}).`,
     );
   });
 });

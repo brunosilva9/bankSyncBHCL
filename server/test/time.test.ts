@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addDays, chileDay, chileInstant, chileParts, daysBetween } from '../src/time.js';
+import { addDays, chileDay, chileInstant, chileParts, daysBetween, workDayOf } from '../src/time.js';
 
 describe('hora de Chile', () => {
   it('a las 23:59 de Chile sigue siendo el mismo día, aunque en UTC ya es el siguiente', () => {
@@ -16,6 +16,16 @@ describe('hora de Chile', () => {
     expect(chileParts(Date.UTC(2027, 3, 4, 2, 30))).toEqual({ day: '2027-04-03', hour: 23, minute: 30 });
     expect(chileParts(Date.UTC(2027, 3, 4, 3, 30))).toEqual({ day: '2027-04-03', hour: 23, minute: 30 });
     expect(chileParts(Date.UTC(2027, 3, 4, 4, 0))).toEqual({ day: '2027-04-04', hour: 0, minute: 0 });
+  });
+
+  it('el día termina a las 02:00: antes de esa hora, un instante es del día anterior', () => {
+    const at = (local: string) => workDayOf(chileInstant(local)!);
+    expect(at('2026-12-07 00:00')).toBe('2026-12-06');
+    expect(at('2026-12-07 01:59')).toBe('2026-12-06');
+    expect(at('2026-12-07 02:00')).toBe('2026-12-07');
+    expect(at('2026-12-07 23:59')).toBe('2026-12-07');
+    // El 6-9-2026 a la 01:30 (las 00:00 no existieron) todavía es del sábado.
+    expect(at('2026-09-06 01:30')).toBe('2026-09-05');
   });
 
   it('una hora de Chile pasa a su instante, también en el cambio de hora', () => {

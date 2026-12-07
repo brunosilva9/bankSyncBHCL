@@ -92,7 +92,7 @@ web/src/
 - **Fecha y dinero:** las fechas son `YYYY-MM-DD` (solo fecha contable, sin hora). No asumir que el
   orden dentro de un día coincide con la hora real salvo por `seq`. `movements.date` es la del banco: con
   ella se reconstruyen los saldos y se ordena el día. `real_date` (ver `domain/seen.ts`) es la más temprana
-  que se conoce: solo baja, y todo cambio de `date` debe pasar por `seenStatements(db).dated` para no
+  que se conoce (el día termina a las 02:00: `seenDayOf`): solo baja, y todo cambio de `date` debe pasar por `seenStatements(db).dated` para no
   perderla. Informes, *Diario*, listados y cierres van por fecha real por defecto (`DateMode`, `dayColumn`
   en `domain/report.ts`; `?fecha=banco` en la API para la del banco).
 - **Saldo de cada día:** `buildReport` calcula el saldo y el disponible de un rango; `dailyBalances`
@@ -239,6 +239,15 @@ la primera casilla libre es la siguiente tarea.
       comentario); faltan los de las demás páginas.
 
 ### Hecho
+
+- **El día termina a las 02:00.** El cierre era a las 02:00 para que una transferencia hecha pasada la medianoche, o una
+      cartola que no se alcanzó a bajar antes, contaran en el día anterior; pero la fecha real tomaba el día de calendario de la
+      descarga, así que lo visto en una cartola bajada pasada la medianoche quedaba en el día siguiente (en la base real se habían corregido a
+      mano varios movimientos de dos cartolas de madrugada). `DAY_END_HOUR` y `workDayOf` (`time.ts`) y `seenDayOf`
+      (`domain/seen.ts`): la fecha real al importar, `seen` y los dos límites de `realDateWindows` usan la hora de descarga.
+      `first_seen_day` sigue siendo el día de la cartola. `backfillDayEnd` (en `migrate`) corrige las bases existentes, solo
+      bajando fechas. `CIERRE_HORA` toma `DAY_END_HOUR` por defecto. En la web, el detalle de la insignia y del selector de
+      fecha real lo explica (`web/src/seen.ts`). Tests en `server/test/time.test.ts`, `seen.test.ts` y `web/src/seen.test.ts`.
 
 - **BancoEstado: orden dentro del día según el saldo de cada movimiento.** La consolidada N° 043 cubría un solo día y
       terminaba en $0; la N° 044 trajo después la comisión de mantención con fecha de ese día. Por orden de llegada quedaba
