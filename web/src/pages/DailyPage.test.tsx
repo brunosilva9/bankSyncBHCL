@@ -1,139 +1,99 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { DailyResponse, DayDetailResponse, DayEntry, DayMovement, DaySummary, Hito, Report } from '../api';
+import type { BalancePoint, Category, DailyBalances, Movement } from '../api';
 import { DataProvider } from '../data';
-import { clp, shortDate } from '../format';
-import { weekdayDay } from '../seen';
+import { clp } from '../format';
 import { DailyPage } from './DailyPage';
 
-// Datos ficticios. El 14 una cartola no cuadra con la anterior: el banco dice +500 y los movimientos +200.
-const totals = (opening: number, income: number, closing: number): Report['totals'] => ({
-  opening,
+// El Diario muestra el detalle día a día, el mismo del informe: viernes 13 y sábado 14 de noviembre de 2026, con dos
+// cuentas (la Dos con línea de crédito, así que cuenta su disponible).
+const point = (day: string, closing: number, available: number, cartolas = 0, lastSeenAt: string | null = null): BalancePoint => ({
+  day,
   closing,
-  income,
-  expenses: 0,
-  internalNet: 0,
-  hasCredit: false,
-  creditAvailableOpening: 0,
-  creditAvailableClosing: 0,
-  availableOpening: opening,
-  availableClosing: closing,
-  hasCards: false,
-  cardDebtChange: 0,
+  available,
+  cartolas,
+  lastSeenAt,
+  lastImportedAt: null,
 });
-const hito: Hito = {
-  importId: 3,
-  accountId: 1,
-  accountName: 'Cuenta Prueba',
-  day: '2026-11-14',
-  importedAt: '2026-11-14 12:00:00',
-  observedAt: null,
-  observedSource: null,
-  filename: 'c14.txt',
-  statement: null,
-  balance: 2000,
-  anchor: { id: 9, date: '2026-11-14', realDate: '2026-11-14' },
-  computed: 2000,
-  check: 0,
-  previous: { importId: 2, day: '2026-11-12', balance: 1500 },
-  bankChange: 500,
-  movementsChange: 200,
-  movementsBetween: 1,
-  diff: 300,
-  pair: null,
-};
-const day = (d: string, movements: number, t: Report['totals'], hitos: Hito[], closing: DaySummary['closing']): DaySummary => ({
-  day: d,
-  movements,
-  seenBefore: 0,
-  datedLater: 0,
-  totals: t,
-  accounts: [],
-  hitos,
-  closing,
-});
-const daily: DailyResponse = {
-  closingHour: 2,
-  lastClosable: '2026-11-14',
-  days: [
-    day('2026-11-15', 0, totals(2000, 0, 2000), [], null),
-    day('2026-11-14', 1, totals(1800, 200, 2000), [hito], { closedAt: '2026-11-15T05:00:00.000Z', changed: true }),
-    day('2026-11-13', 0, totals(1800, 0, 1800), [], { closedAt: '2026-11-14T05:00:00.000Z', changed: false }),
-  ],
-};
-const detail: DayDetailResponse = {
-  day: '2026-11-14',
+const balances: DailyBalances = {
+  from: '2026-11-13',
+  to: '2026-11-14',
   accounts: [
     {
       accountId: 1,
-      name: 'Cuenta Prueba',
-      isCard: false,
-      opening: 1800,
-      closing: 2000,
-      entries: [
-        {
-          type: 'movement',
-          movement: {
-            id: 9,
-            date: '2026-11-14',
-            first_seen_day: '2026-11-14',
-            first_seen_at: null,
-            real_date: '2026-11-14',
-            real_date_source: 'banco',
-            seq: 0,
-            amount: 200,
-            direction: 'A',
-            description: 'Traspaso De: Cliente Tres',
-            kind: 'transfer_in',
-            counterparty: 'Cliente Tres',
-            payee_name: null,
-            category_id: 1,
-            category_source: 'auto',
-            category_name: 'Ventas e ingresos',
-            category_color: '#16a34a',
-            system_key: null,
-            label: null,
-            label_source: null,
-            balance_after: 2000,
-            provisional: 0,
-            payroll_batch: null,
-          },
-        },
-        { type: 'hito', hito },
-      ],
+      name: 'Cuenta Uno',
+      hasCredit: false,
+      opening: { closing: 0, available: 0 },
+      days: [point('2026-11-13', 1000, 1000, 1, '2026-11-14T01:00:00.000Z'), point('2026-11-14', 800, 800, 1)],
+    },
+    {
+      accountId: 2,
+      name: 'Cuenta Dos',
+      hasCredit: true,
+      opening: { closing: 400, available: 1400 },
+      days: [point('2026-11-13', 400, 1400), point('2026-11-14', 400, 1400, 1)],
     },
   ],
-  closing: {
-    day: '2026-11-14',
-    closedAt: '2026-11-15T05:00:00.000Z',
-    hash: 'h',
-    changed: true,
-    snapshot: {
-      day: '2026-11-14',
-      closedAt: '2026-11-15T05:00:00.000Z',
-      dates: 'real',
-      report: { params: { from: '2026-11-14', to: '2026-11-14' }, period: { from: '2026-11-14', to: '2026-11-14' }, accounts: [], totals: totals(1800, 0, 1800), payroll: [], uncategorizedCount: 0, warnings: [] },
-      detail: { day: '2026-11-14', accounts: [] },
-      coverage: [{ accountId: 1, name: 'Cuenta Prueba', lastMovement: '2026-11-12', lastCartola: '2026-11-12' }],
-    },
-  },
 };
-
-const categories = [
-  { id: 1, name: 'Ventas e ingresos', color: '#16a34a', system_key: null, sort: 1 },
-  { id: 2, name: 'Sueldos', color: '#64748b', system_key: 'payroll', sort: 2 },
-  { id: 3, name: 'Arriendo', color: '#9333ea', system_key: null, sort: 3 },
+const mv = (id: number, date: string, amount: number, direction: 'A' | 'C', description: string, extra: Partial<Movement> = {}): Movement => ({
+  id,
+  account_id: 1,
+  account_name: 'Cuenta Uno',
+  date,
+  seq: 0,
+  amount,
+  direction,
+  description,
+  doc_number: null,
+  kind: 'other',
+  counterparty: null,
+  payee_name: null,
+  category_id: null,
+  category_source: null,
+  label: null,
+  label_source: null,
+  note: null,
+  balance_after: null,
+  provisional: 0,
+  payroll_batch: null,
+  payroll_split_after: 0,
+  installments: null,
+  installment_amount: null,
+  system_key: null,
+  first_seen_day: date,
+  first_seen_at: null,
+  real_date: date,
+  real_date_source: 'banco',
+  ...extra,
+});
+const movements: Movement[] = [
+  mv(1, '2026-11-13', 1000, 'A', 'Traspaso De: Cliente Uno', { category_id: 10, label: 'Pedido 7', label_source: 'manual' }),
+  mv(2, '2026-11-14', 200, 'C', 'Pago: Proveedor Uno'),
+];
+const categories: Category[] = [
+  { id: 10, name: 'Ventas e ingresos', color: '#16a34a', system_key: null, sort: 1 },
+  { id: 11, name: 'Arriendo', color: '#9333ea', system_key: null, sort: 2 },
+];
+const accounts = [
+  { id: 1, name: 'Cuenta Uno', kind: 'cuenta_corriente' },
+  { id: 2, name: 'Cuenta Dos', kind: 'cuenta_corriente' },
 ];
 
 const reply = (body: unknown) => ({ ok: true, status: 200, json: async () => body });
 const api = async (url: string, _init?: RequestInit) => {
-  if (url.startsWith('/api/daily/2026-11-14')) return reply(detail);
-  if (url.startsWith('/api/daily?')) return reply(daily);
+  if (url.startsWith('/api/balances')) return reply(balances);
+  if (url.startsWith('/api/movements')) return reply(movements);
   if (url === '/api/categories') return reply(categories);
-  if (url === '/api/accounts') return reply([{ id: 1, name: 'Cuenta Prueba', kind: 'cuenta_corriente' }]);
+  if (url === '/api/accounts') return reply(accounts);
   return reply([]);
 };
 const fetchMock = vi.fn(api);
+const called = (prefix: string) => fetchMock.mock.calls.map(([url]) => String(url)).filter((url) => url.startsWith(prefix));
+/** Lo que se mandó a guardar en ese movimiento. */
+const patchedBody = (url: string) => {
+  const call = fetchMock.mock.calls.find(([u, init]) => u === url && (init as RequestInit | undefined)?.method === 'PATCH');
+  return call ? JSON.parse(String((call[1] as RequestInit).body)) : null;
+};
 
 beforeEach(() => {
   fetchMock.mockReset();
@@ -142,287 +102,81 @@ beforeEach(() => {
 });
 afterEach(() => {
   vi.unstubAllGlobals();
-  Reflect.deleteProperty(navigator, 'clipboard');
   localStorage.clear();
 });
 
-/** jsdom no trae portapapeles: uno de mentira que guarda lo copiado. */
-const stubClipboard = () => {
-  const writeText = vi.fn(async (_text: string) => {});
-  Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
-  return writeText;
-};
+const show = (params: Record<string, string> = { from: '2026-11-13', to: '2026-11-14' }) =>
+  render(
+    <DataProvider>
+      <DailyPage params={params} />
+    </DataProvider>,
+  );
+// El comentario y la categoría son campos en pantalla: se lee lo que sale impreso.
+const printed = (c: Element) => (c.querySelector('.print-only') ?? c).textContent;
+const ledgerRows = () =>
+  within(screen.getByRole('table'))
+    .getAllByRole('row')
+    .map((row) => [...row.querySelectorAll('th, td')].map(printed));
+/** Las categorías llegan de la API: hasta entonces todo dice "Sin categoría". */
+const categoriesLoaded = () => waitFor(() => expect(screen.getAllByText('Ventas e ingresos').length).toBeGreaterThan(0));
 
-describe('DailyPage', () => {
-  it('muestra cada día con su saldo, sus cartolas y el estado de su cierre', async () => {
-    render(
-      <DataProvider>
-        <DailyPage params={{ from: '2026-11-13', to: '2026-11-15' }} />
-      </DataProvider>,
-    );
-
-    expect(await screen.findByText(/14\/11\/2026/)).toBeInTheDocument();
-    // La cartola del 14 no cuadra con la anterior por 300.
-    expect(screen.getByText(/≠ \+\$300/)).toBeInTheDocument();
-    expect(screen.getByText('cambió después del cierre')).toBeInTheDocument();
-    // El 13 se cerró a las 02:00 del 14 y nada cambió; el 15 todavía no es hora de cerrarlo.
-    expect(screen.getByText('✓ cerrado 02:00')).toBeInTheDocument();
-    expect(screen.getByText('se cierra a las 02:00')).toBeInTheDocument();
+describe('DailyPage (Diario)', () => {
+  it('muestra el detalle día a día: cada movimiento con su saldo relativo, y el saldo final de cada cuenta', async () => {
+    show();
+    await categoriesLoaded();
+    const rows = ledgerRows();
+    expect(rows[0]).toEqual(['Cuenta', 'Detalle', 'Comentario', 'Categoría', 'Entró', 'Salió', 'Saldo relativo']);
+    expect(rows.slice(1)).toEqual([
+      ['Saldo inicial · al empezar el vie 13/11', '$1.400'],
+      ['vie 13/11/2026', 'Copiar imagen'],
+      ['Cuenta Uno', 'Traspaso De: Cliente Uno', 'Pedido 7', 'Ventas e ingresos', '$1.000', '', '$2.400'],
+      ['Saldo al final del vie 13/11', '$1.000', '', '$2.400'],
+      // La otra tarjeta del día, que se copia aparte: de qué cartola sale el saldo de cada cuenta.
+      ['Saldo final por cuenta · vie 13/11', 'Copiar imagen'],
+      ['Cuenta Uno · cartola del vie 13/11 22:00', '$1.000'],
+      [`Cuenta Dos · sin cartola ese día · saldo ${clp(400)} + línea ${clp(1000)}`, '$1.400'],
+      ['Total de las cuentas', '$2.400'],
+      ['sáb 14/11/2026', 'Copiar imagen'],
+      ['Cuenta Uno', 'Pago: Proveedor Uno', '', 'Sin categoría', '', '$200', '$2.200'],
+      ['Saldo al final del sáb 14/11', '', '$200', '$2.200'],
+      ['Saldo final por cuenta · sáb 14/11', 'Copiar imagen'],
+      ['Cuenta Uno · cartola sin hora', '$800'],
+      [`Cuenta Dos · cartola sin hora · saldo ${clp(400)} + línea ${clp(1000)}`, '$1.400'],
+      ['Total de las cuentas', '$2.200'],
+    ]);
   });
 
-  it('una diferencia que se compensa con otra cartola no se marca como plata que falta', async () => {
-    const paired = { ...hito, diff: 200, pair: { importId: 5, day: '2026-11-17' } };
-    const withPair: DailyResponse = { ...daily, days: [day('2026-11-14', 1, totals(1800, 200, 2000), [paired], null)] };
-    fetchMock.mockImplementation(async (url: string) => (url.startsWith('/api/daily?') ? reply(withPair) : api(url)));
-    render(
-      <DataProvider>
-        <DailyPage params={{ from: '2026-11-14', to: '2026-11-14' }} />
-      </DataProvider>,
-    );
-
-    const chip = await screen.findByText(/\+\$200 ⇄/);
-    expect(chip).toHaveClass('pair');
-    expect(chip.getAttribute('title')).toContain('Se compensa con la cartola del 17/11/2026');
-    expect(screen.queryByText(/≠/)).not.toBeInTheDocument();
+  it('pide el saldo y los movimientos del rango y de la cuenta elegida; ya no pide los cierres de cada día', async () => {
+    show({ from: '2026-11-13', to: '2026-11-14', account: '2' });
+    await waitFor(() => expect(called('/api/balances')).toHaveLength(1));
+    expect(called('/api/balances')[0]).toContain('accounts=2');
+    // Los movimientos van todos, también los traspasos internos: con ellos se arma el saldo del día.
+    expect(called('/api/movements')[0]).toContain('accountId=2');
+    expect(called('/api/movements')[0]).not.toContain('excludeInternal');
+    expect(called('/api/daily')).toEqual([]);
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Diario Cuenta Dos');
   });
 
-  it('al abrir un día muestra sus movimientos y cartolas en orden, y qué cambió desde el cierre', async () => {
-    render(
-      <DataProvider>
-        <DailyPage params={{ from: '2026-11-13', to: '2026-11-15' }} />
-      </DataProvider>,
-    );
+  it('el comentario y la categoría se editan desde el Diario', async () => {
+    show();
+    await categoriesLoaded();
+    const row = (detail: string) => screen.getByText(detail).closest('tr')!;
 
-    const toggle = await screen.findByRole('button', { name: /14\/11\/2026/ });
-    fireEvent.click(toggle);
-
-    expect(await screen.findByText(/Traspaso De: Cliente Tres/)).toBeInTheDocument();
-    expect(fetchMock).toHaveBeenCalledWith('/api/daily/2026-11-14', expect.anything());
-    expect(screen.getByText('No cuadra por +$300')).toBeInTheDocument();
-    expect(screen.getByRole('columnheader', { name: 'Al cierre' })).toBeInTheDocument();
-    expect(screen.getByText(/Al cerrar faltaban cartolas: Cuenta Prueba \(la última era del 12\/11\/2026\)/)).toBeInTheDocument();
-    expect(toggle).toHaveAttribute('aria-expanded', 'true');
-  }, 15_000); // el día abierto, con sus campos, tarda en jsdom: con el equipo cargado pasaba de los 5 s
-
-  it('copia el día de una cuenta: saldo inicial con su fecha, los movimientos y el saldo final con su fecha', async () => {
-    const writeText = stubClipboard();
-    render(
-      <DataProvider>
-        <DailyPage params={{ from: '2026-11-13', to: '2026-11-15' }} />
-      </DataProvider>,
-    );
-    fireEvent.click(await screen.findByRole('button', { name: /14\/11\/2026/ }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Copiar' }));
-
-    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
-    const date = shortDate('2026-11-14', true);
-    // La cartola del día no va: es el control, no un movimiento.
-    expect(writeText.mock.calls[0][0]).toBe(
-      ['Cuenta Prueba', `Saldo inicial ${date}: ${clp(1800)}`, `+${clp(200)} Traspaso De: Cliente Tres (saldo ${clp(2000)})`, `Saldo final ${date}: ${clp(2000)}`].join('\n'),
-    );
-    expect(await screen.findByRole('button', { name: 'Copiado ✓' })).toBeInTheDocument();
-    // Con una sola cuenta no hace falta copiar el día de todas.
-    expect(screen.queryByRole('button', { name: /Copiar el día/ })).not.toBeInTheDocument();
-  });
-
-  it('con varias cuentas también copia el día completo, con el total', async () => {
-    const writeText = stubClipboard();
-    const two: DayDetailResponse = {
-      ...detail,
-      accounts: [...detail.accounts, { accountId: 2, name: 'Cuenta Dos', isCard: false, opening: 500, closing: 500, entries: [] }],
-    };
-    fetchMock.mockImplementation(async (url: string) => (url.startsWith('/api/daily/2026-11-14') ? reply(two) : api(url)));
-    render(
-      <DataProvider>
-        <DailyPage params={{ from: '2026-11-13', to: '2026-11-15' }} />
-      </DataProvider>,
-    );
-    fireEvent.click(await screen.findByRole('button', { name: /14\/11\/2026/ }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Copiar el día, todas las cuentas' }));
-
-    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
-    const date = shortDate('2026-11-14', true);
-    const text = writeText.mock.calls[0][0];
-    expect(text).toMatch(/^Cuenta Prueba\n/);
-    expect(text).toContain(['Cuenta Dos', `Saldo inicial ${date}: ${clp(500)}`, 'Sin movimientos.'].join('\n'));
-    expect(text.endsWith(['Total de las cuentas', `Saldo inicial ${date}: ${clp(2300)}`, `Saldo final ${date}: ${clp(2500)}`].join('\n'))).toBe(true);
-  });
-
-  it('cada nómina va en una línea, como en Nóminas, y se abre para ver cada pago', async () => {
-    const pago = (id: number, name: string, amount: number, balance_after: number): DayEntry => ({
-      type: 'movement',
-      movement: {
-        id,
-        date: '2026-11-14',
-        first_seen_day: '2026-11-14',
-        first_seen_at: null,
-        real_date: '2026-11-14',
-        real_date_source: 'banco',
-        seq: 0,
-        amount,
-        direction: 'C',
-        description: `Pago Fácil Bch: 0${id}`,
-        kind: 'payroll',
-        counterparty: null,
-        payee_name: name,
-        category_id: 2,
-        category_source: 'auto',
-        category_name: 'Sueldos',
-        category_color: '#64748b',
-        system_key: null,
-        label: 'Sueldos noviembre',
-        label_source: 'manual',
-        balance_after,
-        provisional: 0,
-        payroll_batch: 1,
-      },
-    });
-    const [account] = detail.accounts;
-    const withPayroll: DayDetailResponse = {
-      ...detail,
-      accounts: [{ ...account, closing: 1700, entries: [...account.entries, pago(10, 'Trabajador Uno', 100, 1900), pago(11, 'Trabajador Dos', 200, 1700)] }],
-    };
-    fetchMock.mockImplementation(async (url: string) => (url.startsWith('/api/daily/2026-11-14') ? reply(withPayroll) : api(url)));
-    render(
-      <DataProvider>
-        <DailyPage params={{ from: '2026-11-13', to: '2026-11-15' }} />
-      </DataProvider>,
-    );
-    fireEvent.click(await screen.findByRole('button', { name: /14\/11\/2026/ }));
-
-    const batch = await screen.findByRole('button', { name: 'Nómina Pago Fácil · 2 pagos' });
-    expect(screen.getByText(`−${clp(300)}`)).toBeInTheDocument();
-    expect(screen.queryByText(/Trabajador Uno/)).not.toBeInTheDocument();
-    fireEvent.click(batch);
-    expect(batch).toHaveAttribute('aria-expanded', 'true');
-    await waitFor(() => expect(screen.getAllByRole('option', { name: 'Arriendo' }).length).toBeGreaterThan(0));
-    expect(screen.getByText(/Trabajador Uno · Pago Fácil Bch/)).toBeInTheDocument();
-    expect(screen.getByText(/Trabajador Dos · Pago Fácil Bch/)).toBeInTheDocument();
-
-    // El comentario y la categoría de la nómina van a todos sus pagos.
-    const line = batch.closest('li')!;
-    expect(line.querySelector('input')).toHaveValue('Sueldos noviembre');
-    fireEvent.change(line.querySelector('select')!, { target: { value: '3' } });
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/movements/bulk', expect.objectContaining({ method: 'POST' })));
-    const [, init] = fetchMock.mock.calls.find(([url]) => url === '/api/movements/bulk')!;
-    expect(JSON.parse(String(init!.body))).toEqual({ ids: [10, 11], categoryId: 3 });
-  });
-
-  it('en el día abierto se editan el comentario y la categoría, en su propia columna; se ve al instante y se recarga', async () => {
-    render(
-      <DataProvider>
-        <DailyPage params={{ from: '2026-11-13', to: '2026-11-15' }} />
-      </DataProvider>,
-    );
-    fireEvent.click(await screen.findByRole('button', { name: /14\/11\/2026/ }));
-    const item = (await screen.findByText('Traspaso De: Cliente Tres')).closest('li')!;
-    await waitFor(() => expect(within(item).getByRole('option', { name: 'Arriendo' })).toBeInTheDocument());
-    const daysLoaded = fetchMock.mock.calls.filter(([url]) => String(url).startsWith('/api/daily?')).length;
-
-    const comment = within(item).getByPlaceholderText('Comentario');
-    fireEvent.change(comment, { target: { value: 'Factura 15' } });
+    const comment = row('Traspaso De: Cliente Uno').querySelector('input')!;
+    expect(comment).toHaveValue('Pedido 7');
+    fireEvent.change(comment, { target: { value: 'Pedido 8' } });
     fireEvent.blur(comment);
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/movements/9', expect.objectContaining({ method: 'PATCH' })));
-    const [, init] = fetchMock.mock.calls.find(([url]) => url === '/api/movements/9')!;
-    expect(JSON.parse(String(init!.body))).toEqual({ label: 'Factura 15' });
+    await waitFor(() => expect(patchedBody('/api/movements/1')).toEqual({ label: 'Pedido 8' }));
 
-    const category = item.querySelector('select')!;
-    expect(category).toHaveValue('1');
-    fireEvent.change(category, { target: { value: '3' } });
-    expect(category).toHaveValue('3');
-    // Después se recarga la lista de días: pasar algo a Traspaso interno cambia lo que entró y salió.
-    await waitFor(() => expect(fetchMock.mock.calls.filter(([url]) => String(url).startsWith('/api/daily?')).length).toBeGreaterThan(daysLoaded));
+    // Guardar recarga los movimientos: se espera esa vuelta antes de tocar la otra fila, que se vuelve a dibujar.
+    await waitFor(() => expect(called('/api/movements?').length).toBeGreaterThan(1));
+    fireEvent.change(row('Pago: Proveedor Uno').querySelector('select')!, { target: { value: '11' } });
+    await waitFor(() => expect(patchedBody('/api/movements/2')).toEqual({ categoryId: 11 }));
   });
 
-  it('por fecha real (por defecto): lo de la noche cuenta en su día, con su fecha del banco; lo ya contado se ve aparte', async () => {
-    const [account] = detail.accounts;
-    const base = (account.entries[0] as { movement: DayMovement }).movement;
-    // El 14 en la noche, una transferencia que el banco fechó el 16; y una del 13 que el banco fechó el 14.
-    const night: DayEntry = {
-      type: 'movement',
-      movement: { ...base, id: 20, date: '2026-11-16', real_date: '2026-11-14', real_date_source: 'observada', description: 'Traspaso A: Proveedor Noche', direction: 'C', amount: 50, balance_after: 1950 },
-    };
-    const counted: DayEntry = { type: 'earlier', movement: { ...base, id: 21, real_date: '2026-11-13', real_date_source: 'observada', description: 'Traspaso De: Cliente Viernes' } };
-    const withMarks: DayDetailResponse = { ...detail, accounts: [{ ...account, closing: 1950, entries: [counted, ...account.entries, night] }] };
-    const withCounts: DailyResponse = { ...daily, days: daily.days.map((d) => (d.day === '2026-11-14' ? { ...d, seenBefore: 1, datedLater: 1 } : d)) };
-    fetchMock.mockImplementation(async (url: string) =>
-      url.startsWith('/api/daily/2026-11-14') ? reply(withMarks) : url.startsWith('/api/daily?') ? reply(withCounts) : api(url),
-    );
-    render(
-      <DataProvider>
-        <DailyPage params={{ from: '2026-11-13', to: '2026-11-15' }} />
-      </DataProvider>,
-    );
-
-    expect(await screen.findByText('↷ 1 que el banco fechó después')).toBeInTheDocument();
-    expect(screen.getByText('↶ 1 ya contado antes')).toBeInTheDocument();
-    // Por fecha real no hace falta decirle nada a la API.
-    expect(fetchMock.mock.calls.map(([url]) => String(url)).filter((u) => u.startsWith('/api/daily'))).not.toContainEqual(expect.stringContaining('fecha='));
-    fireEvent.click(screen.getByRole('button', { name: /14\/11\/2026/ }));
-
-    // Suma hoy, con su saldo, y dice la fecha del banco.
-    const nightItem = (await screen.findByText('Traspaso A: Proveedor Noche')).closest('li')!;
-    expect(nightItem).not.toHaveClass('tl-later');
-    expect(within(nightItem).getByText(`banco: ${weekdayDay('2026-11-16')}`)).toBeInTheDocument();
-    expect(within(nightItem).getByText(clp(1950))).toBeInTheDocument();
-    // Lo que el banco fechó hoy pero es del 13: atenuado, sin saldo.
-    const countedItem = screen.getByText('Traspaso De: Cliente Viernes').closest('li')!;
-    expect(countedItem).toHaveClass('tl-later');
-    expect(within(countedItem).getByText(`se contó el ${weekdayDay('2026-11-13')}`)).toBeInTheDocument();
-    expect(within(countedItem).getByText('—')).toBeInTheDocument();
-  });
-
-  it('por fecha del banco: lo de la noche se ve atenuado en el día en que apareció y con ↶ en su fecha', async () => {
-    localStorage.setItem('syncbanks.fechas', 'banco');
-    const [account] = detail.accounts;
-    const base = (account.entries[0] as { movement: DayMovement }).movement;
-    const later: DayEntry = {
-      type: 'later',
-      movement: { ...base, id: 20, date: '2026-11-16', real_date: '2026-11-14', real_date_source: 'observada', description: 'Traspaso A: Proveedor Sabado', direction: 'C', amount: 50 },
-    };
-    const moved: DayEntry = { type: 'movement', movement: { ...base, id: 21, first_seen_day: '2026-11-13', real_date: '2026-11-13', real_date_source: 'observada', description: 'Traspaso De: Cliente Viernes' } };
-    const withMarks: DayDetailResponse = { ...detail, accounts: [{ ...account, entries: [moved, ...account.entries, later] }] };
-    const withCounts: DailyResponse = { ...daily, days: daily.days.map((d) => (d.day === '2026-11-14' ? { ...d, seenBefore: 1, datedLater: 1 } : d)) };
-    fetchMock.mockImplementation(async (url: string) =>
-      url.startsWith('/api/daily/2026-11-14') ? reply(withMarks) : url.startsWith('/api/daily?') ? reply(withCounts) : api(url),
-    );
-    render(
-      <DataProvider>
-        <DailyPage params={{ from: '2026-11-13', to: '2026-11-15' }} />
-      </DataProvider>,
-    );
-
-    expect(await screen.findByText('↷ 1 con fecha posterior')).toBeInTheDocument();
-    expect(screen.getByText('↶ 1 apareció antes')).toBeInTheDocument();
-    expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('fecha=banco'), expect.anything());
-    fireEvent.click(screen.getByRole('button', { name: /14\/11\/2026/ }));
-
-    // En el día en que apareció: atenuado, con su fecha del banco y sin saldo (suma en el de esa fecha).
-    const laterItem = (await screen.findByText('Traspaso A: Proveedor Sabado')).closest('li')!;
-    expect(laterItem).toHaveClass('tl-later');
-    expect(within(laterItem).getByText(`fecha del banco: ${weekdayDay('2026-11-16')}`)).toBeInTheDocument();
-    expect(within(laterItem).getByText('—')).toBeInTheDocument();
-    // En su fecha del banco: con el día en que ya aparecía.
-    const movedItem = screen.getByText('Traspaso De: Cliente Viernes').closest('li')!;
-    expect(within(movedItem).getByText(`↶ ${weekdayDay('2026-11-13')}`)).toBeInTheDocument();
-  });
-
-  it('seleccionar el texto de un día para copiarlo no lo abre', async () => {
-    render(
-      <DataProvider>
-        <DailyPage params={{ from: '2026-11-13', to: '2026-11-15' }} />
-      </DataProvider>,
-    );
-    const toggle = await screen.findByRole('button', { name: /14\/11\/2026/ });
-    const closing = within(toggle.closest('tr')!).getByText(clp(2000));
-    const selection = window.getSelection()!;
-
-    selection.selectAllChildren(closing);
-    fireEvent.click(closing);
-    expect(toggle).toHaveAttribute('aria-expanded', 'false');
-
-    selection.removeAllRanges();
-    fireEvent.click(closing);
-    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  it('sin cuentas, invita a importar cartolas', async () => {
+    fetchMock.mockImplementation(async (url: string, _init?: RequestInit) => (url === '/api/accounts' ? reply([]) : api(url)));
+    show();
+    expect(await screen.findByText('Importar cartolas')).toBeInTheDocument();
   });
 });

@@ -51,7 +51,7 @@ Cada cartola trae los últimos ~45 días, así que se traslapan. Además el arch
 
 Banco de Chile a veces le cambia el **N° de documento** a un movimiento ya informado (un depósito con cheque salió con un número y horas después con otro). Si todo lo demás es igual (fecha, sentido, monto y descripción), es el mismo movimiento y queda el número nuevo. Si una cartola anterior ya lo había dejado dos veces, la siguiente cartola que se importe (más reciente que las otras de ese día) lo junta en uno, con sus comentarios y categoría, y lo avisa.
 
-Los saldos se reconstruyen hacia atrás desde la descarga más reciente (por hora de descarga, no por orden de carga). Por eso un movimiento de más cambia los saldos de los días anteriores. Al final se verifica que el saldo de cada cartola calce con los movimientos cargados. Si no calza, falta una cartola entre medio (o sobra un movimiento) y se muestra una advertencia. Lo que el banco registra después de una descarga con fecha de ese día (los traspasos con la línea de crédito y los intereses de sobregiro suelen aparecer de noche) no estaba en el saldo de esa cartola: se descuenta antes de comparar, siempre que con eso calce exacto, así que no da advertencia ni sale como *No cuadra* en el *Diario*.
+Los saldos se reconstruyen hacia atrás desde la descarga más reciente (por hora de descarga, no por orden de carga). Por eso un movimiento de más cambia los saldos de los días anteriores. Al final se verifica que el saldo de cada cartola calce con los movimientos cargados. Si no calza, falta una cartola entre medio (o sobra un movimiento) y se muestra una advertencia. Lo que el banco registra después de una descarga con fecha de ese día (los traspasos con la línea de crédito y los intereses de sobregiro suelen aparecer de noche) no estaba en el saldo de esa cartola: se descuenta antes de comparar, siempre que con eso calce exacto, así que no da advertencia.
 
 ### Categorías, comentarios y reglas
 
@@ -59,13 +59,20 @@ Los saldos se reconstruyen hacia atrás desde la descarga más reciente (por hor
 - **Comentario**: texto libre, por ejemplo «Gastos Pedro». Sirve para agrupar gastos que cruzan categorías.
 - **Reglas**: al cambiar la categoría o el comentario de un movimiento, la app ofrece aplicarla a todos los de esa contraparte y a los de próximas cartolas. Las ediciones manuales nunca se pisan.
 
-Se puede categorizar y comentar directamente desde el informe (hojas *Saldos*, *Entradas* y *Gastos*, y la sección *Nóminas* del *Resumen*, en pantalla; al imprimir no aparecen los controles de edición) y desde el día abierto en el *Diario*. En una nómina, el comentario y la categoría van a todos sus pagos; si sus pagos tienen comentarios distintos, el campo dice «(varias)».
+Se puede categorizar y comentar directamente desde el informe (la hoja *Movimientos*, en sus dos vistas, y la sección *Nóminas* del *Resumen*, en pantalla; al imprimir no aparecen los controles de edición) y desde el *Diario*. En una nómina, el comentario y la categoría van a todos sus pagos; si sus pagos tienen comentarios distintos, el campo dice «(varias)».
 
-En la hoja *Gastos* va primero lo que no tiene categoría, para asignarla rápido. Después siguen las categorías, de la que suma más a la que suma menos. Cada categoría tiene su cabecera arriba y su subtotal abajo, y la hoja cierra con un **resumen por categoría** con el total de lo que salió (el total no se repite al pie de cada página). Al imprimir, la cabecera va siempre junto a sus primeros 4 movimientos: si no caben al final de la página, pasan juntos a la siguiente. Los avisos de cobertura de cartolas (por ejemplo, «la última cartola cargada llega hasta…») se ven en pantalla, pero no salen en el PDF.
+En la vista *Por categoría* van las entradas y los gastos juntos: primero lo que no tiene categoría, para asignarla rápido, y después las categorías, de la que más mueve a la que menos. Cada categoría tiene su cabecera arriba (con cuántos movimientos y qué porcentaje es de lo que entró o de lo que salió) y su subtotal abajo, y la vista cierra con un **resumen por categoría** con el total de lo que entró y de lo que salió (el total no se repite al pie de cada página). Al imprimir, la cabecera va siempre junto a sus primeros 4 movimientos: si no caben al final de la página, pasan juntos a la siguiente. Los avisos de cobertura de cartolas (por ejemplo, «la última cartola cargada llega hasta…») se ven en pantalla, pero no salen en el PDF.
+
+### Las dos hojas del informe
+
+El informe tiene dos hojas: *Resumen*, con los totales del período en una sola página, y *Movimientos*, que se ve de dos maneras (el botón de arriba cambia entre ellas, y lo que esté puesto es lo que sale en el PDF):
+
+- **Día a día**, la que trae al abrirlo: el saldo consolidado al final de cada día, en un gráfico, una lista día a día y el detalle día a día.
+- **Por categoría**: las entradas y los gastos del período agrupados por categoría.
 
 ### Saldo consolidado día a día
 
-La hoja *Saldos* del informe (la segunda) muestra el saldo consolidado, es decir el total de las cuentas, al final de cada día del período: un gráfico, la lista día a día y el detalle día a día. Si el informe es de una sola cuenta, muestra el de esa cuenta. Con línea de crédito es el disponible (saldo + lo libre de la línea), como en el *Resumen*.
+La vista *Día a día* muestra el saldo consolidado, es decir el total de las cuentas, al final de cada día del período. Si el informe es de una sola cuenta, muestra el de esa cuenta. Con línea de crédito es el disponible (saldo + lo libre de la línea), como en el *Resumen*. El **Diario** muestra exactamente el mismo detalle día a día, para el rango y la cuenta que se elijan, sin el gráfico ni la lista.
 
 **Detalle día a día:**
 
@@ -97,27 +104,9 @@ En la hoja *Resumen* se puede escribir un **comentario por período y conjunto d
 
 ### Diario y cierre de cada día
 
-La página **Diario** muestra un día por fila, del más reciente al más antiguo, para todas las cuentas juntas o para una sola: saldo inicial, lo que entró y salió, saldo final y las **cartolas del día**, es decir, el saldo que informó el banco en cada cartola descargada ese día. Cada cartola se compara con la anterior de la misma cuenta: lo que según el banco cambió el saldo tiene que ser lo que suman los movimientos cargados entre ambas. Si cuadra sale ✓; si no, la diferencia (falta o sobra algún movimiento entre esas dos cartolas, por ejemplo porque no se cargó una).
+La página **Diario** muestra el **detalle día a día**, el mismo de la vista *Día a día* del informe: cada día es una tarjeta con sus movimientos, su comentario, su categoría y el saldo relativo, y debajo otra con el saldo final de cada cuenta y de qué cartola sale. Se elige el rango y la cuenta (o todas juntas), el comentario y la categoría se editan ahí mismo, y cada tarjeta tiene su **Copiar imagen**. Todo lo que dice *Saldo consolidado día a día* vale igual aquí.
 
-Al abrir un día se ven:
-
-- Sus movimientos en el orden del banco, con su comentario y su categoría (se editan ahí mismo, como en *Movimientos*) y el saldo después de cada uno.
-- Cada cartola justo después de su último movimiento, con la hora en que se descargó (si se sabe) y la hora en que se subió.
-- Cada nómina de Pago Fácil en una línea, como en *Nóminas*: cuántos pagos, el total y el saldo después del último. Se abre para ver cada pago. Una nómina de un solo pago va como un movimiento más.
-- Por fecha real (ver *Fechas*), lo hecho ese día que el banco fechó después va al final del día y suma, con «banco: lun 23». Lo que el banco fechó ese día pero es de antes se ve atenuado y sin sumar, con «se contó el vie 20».
-
-La fila del día lo resume:
-
-- «↷ 3 que el banco fechó después»: se hicieron ese día y el banco les puso una fecha posterior.
-- «↶ 3 ya contados antes»: el banco los fechó ese día, pero se contaron el día en que se hicieron.
-
-Desde ahí se abre el informe imprimible de ese día, de todas las cuentas o de cada una por separado.
-
-**Copiar**, en cada cuenta del día abierto, copia el saldo inicial con su fecha, los movimientos con el saldo que deja cada uno (cada nómina en una línea) y el saldo final con su fecha. *Copiar el día, todas las cuentas* copia lo mismo de cada cuenta y al final el total. En un mensaje o un correo se pega como texto; en Excel, Google Sheets o Word, como tabla (Fecha, Detalle, Entró, Salió, Saldo). Las cartolas no se copian.
-
-Lo que el banco fechó después lleva su fecha del banco («fecha del banco: lun 23»). Lo que se contó otro día va aparte, después del saldo final, con la fecha en que se contó: no mueve el saldo del día.
-
-**Cierre automático.** Todos los días a las 02:00 (hora de Chile) el servidor cierra el día anterior: guarda el informe del día (general y de cada cuenta), sus movimientos y cartolas, y hasta qué día llegaban las cartolas de cada cuenta. El cierre va por fecha real y guarda también la versión por fecha del banco. Los cierres anteriores a la fecha real solo tienen la del banco, y el diario lo avisa. Un cierre no se reescribe. Si después se carga algo que cambia ese día (una cartola que llegó tarde, un movimiento que el banco cambió de fecha), el diario lo marca con *cambió después del cierre* y muestra lo que había al cierre junto a lo de ahora. Para que el cierre quede completo, la cartola del día tiene que estar cargada antes de las 02:00. Hasta esa hora el día no ha terminado: lo que aparece en una cartola bajada pasada la medianoche cuenta en el día anterior (ver *Fecha real*).
+**Cierre automático.** Todos los días a las 02:00 (hora de Chile) el servidor cierra el día anterior: guarda el informe del día (general y de cada cuenta), sus movimientos y cartolas, y hasta qué día llegaban las cartolas de cada cuenta. El cierre va por fecha real y guarda también la versión por fecha del banco. Un cierre no se reescribe, y si después se carga algo que cambia ese día (una cartola que llegó tarde, un movimiento que el banco cambió de fecha), queda la diferencia entre lo que se sabía al cierre y lo de ahora. Los cierres se guardan en la base; por ahora la app no los muestra en ninguna página. Para que el cierre quede completo, la cartola del día tiene que estar cargada antes de las 02:00. Hasta esa hora el día no ha terminado: lo que aparece en una cartola bajada pasada la medianoche cuenta en el día anterior (ver *Fecha real*).
 
 - Si el servidor estuvo apagado, al volver cierra los días que falten (hasta 31 hacia atrás). La primera vez solo cierra el día anterior: un cierre hecho hoy de un día pasado no sería lo que se sabía esa noche.
 - `CIERRE_HORA` en `.env` cambia la hora (de 0 a 23); con `CIERRE_HORA=no` el servidor no cierra solo.
@@ -187,11 +176,11 @@ Al subir uno de estos archivos, la app responde qué reconoció. Las cartolas en
 
 El `.txt` y el `.xls` traen solo la fecha contable, sin hora. Lo que se hace después del horario de corte del banco, en fin de semana o feriado aparece con fecha del día hábil siguiente, aunque ya salga en la cartola de ese mismo día: una transferencia del sábado ya está en la cartola del sábado, pero con fecha del lunes. El orden dentro de un mismo día sí es el real. Por eso los atajos de fecha del informe, salvo *Hoy*, incluyen 7 días hacia adelante. El informe abre en *Hoy*.
 
-**Fecha real (por defecto).** Cada movimiento recuerda el día, y la hora de descarga si se sabe, de la primera cartola que lo trajo. Si ese día es anterior a la fecha del banco, es su fecha real. El día termina a las 02:00: lo que trae una cartola bajada antes de esa hora es del día anterior, como una transferencia hecha pasada la medianoche o una cartola que no se alcanzó a bajar antes. Así, el saldo final del domingo es el de la cartola bajada el lunes a la 01:00. Toda la app va por fecha real: el *Diario*, el informe, *Movimientos*, *Nóminas*, *Copiar* y el cierre de las 02:00. Lo hecho el viernes en la noche cuenta el viernes, aunque el banco lo feche el lunes.
+**Fecha real (por defecto).** Cada movimiento recuerda el día, y la hora de descarga si se sabe, de la primera cartola que lo trajo. Si ese día es anterior a la fecha del banco, es su fecha real. El día termina a las 02:00: lo que trae una cartola bajada antes de esa hora es del día anterior, como una transferencia hecha pasada la medianoche o una cartola que no se alcanzó a bajar antes. Así, el saldo final del domingo es el de la cartola bajada el lunes a la 01:00. Toda la app va por fecha real: el *Diario*, el informe, *Movimientos*, *Nóminas* y el cierre de las 02:00. Lo hecho el viernes en la noche cuenta el viernes, aunque el banco lo feche el lunes.
 
 - Junto a la fecha va la del banco: **banco: lun 23**.
 - Los saldos cuadran con la cartola: al descargarla, el banco ya descuenta lo que fechó después. El saldo final del viernes es el que informa la cartola del viernes en la noche.
-- El selector **Fechas** (*Reales* / *Del banco*), en cada página, cambia a la fecha del banco: la de las cartolas día a día y la de su cuadratura oficial, por ejemplo a fin de mes. Por fecha del banco, la insignia es **↶ vie 20** (el día en que pasó) y en el *Diario* ese día lo muestra atenuado, sin sumar. El navegador recuerda la elección.
+- El selector **Fechas** (*Reales* / *Del banco*), en cada página, cambia a la fecha del banco: la de las cartolas día a día y la de su cuadratura oficial, por ejemplo a fin de mes. Por fecha del banco, la insignia es **↶ vie 20** (el día en que pasó): el movimiento cuenta en el día que le puso el banco. El navegador recuerda la elección.
 - En *Movimientos*, **Solo los que el banco fechó después** los muestra todos juntos.
 
 - La fecha real no se pierde cuando el banco cambia la redacción (el giro de la línea de crédito), consolida un movimiento (la cartola en línea de BancoEstado) o le cambia la fecha (una compra «no facturada» que el estado de cuenta fecha un día después). Queda la más temprana que se conoce y la insignia lo explica.

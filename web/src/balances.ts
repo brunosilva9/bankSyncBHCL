@@ -56,6 +56,12 @@ export function timelines(data: DailyBalances): { total: Timeline | null; accoun
   return { total, accounts };
 }
 
+/** De qué línea cuelga el detalle día a día: el total de las cuentas o, si hay una sola con datos, la suya. */
+export function ledgerMain(data: DailyBalances): Timeline | null {
+  const { total, accounts } = timelines(data);
+  return total ?? accounts[0] ?? null;
+}
+
 /**
  * Lo que pasó con el saldo en el período: con cuánto empezó y terminó, y el día en que estuvo más bajo si fue entre
  * medio (más bajo que al empezar y que al terminar; si no, ya lo dicen el inicio y el final).

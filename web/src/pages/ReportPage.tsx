@@ -1,32 +1,36 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api, fechaParam, qs, NOTE_MAX, type Category, type DailyBalances, type Movement, type Report, type ReportNote } from '../api';
-import { dayLedger, timelines, timelineSummary, type LedgerDay, type LedgerRow, type Timeline, type TimelinePoint } from '../balances';
+import { dayLedger, timelines, timelineSummary, type Timeline, type TimelinePoint } from '../balances';
 import { chartImageSvg, svgToPng } from '../chartImage';
 import { BalanceChart } from '../components/BalanceChart';
-import { CategorySelect } from '../components/CategorySelect';
 import { CopyImageButton } from '../components/CopyImageButton';
-import { accountNote, balancesCardSvg, dayCardSvg, type DayCardOptions } from '../ledgerImage';
-import { LabelInput } from '../components/LabelInput';
+import { CategoryField, CommentField, DayLedger, useShowInternal, type Edit, type OnEdit } from '../components/DayLedger';
+import { type DayCardOptions } from '../ledgerImage';
 import { DatesSelect } from '../components/DatesSelect';
 import { MovedBadge } from '../components/MovedBadge';
 import { RangePicker } from '../components/RangePicker';
 import { useFetch, useShared } from '../data';
-import { clp, clpSigned, inChile, presetRange, shortDate, type DateRange } from '../format';
-import { chronological, groupByCategory, movementTitle, periodText, reportFileName, topPayroll } from '../reportDetail';
+import { clp, clpSigned, dayMonth, inChile, presetRange, shortDate, type DateRange } from '../format';
+import { groupByCategory, movementTitle, periodText, reportFileName, topPayroll, type CategoryGroup } from '../reportDetail';
 import { type DisplayRow } from '../payroll';
 import { href, navigate } from '../router';
 import { dayOf } from '../seen';
 
-// El informe tiene cuatro hojas: Resumen (siempre una sola página), Saldos (el saldo consolidado de cada día),
-// Entradas y Gastos. En pantalla se muestran apiladas (las pestañas saltan a cada una); al imprimir sale cada una
-// en su página.
+// El informe tiene dos hojas: Resumen (los totales, siempre una sola página) y Movimientos, que se ve día a día
+// (lo que trae al abrirlo) o con las entradas y los gastos agrupados por categoría. En pantalla van apiladas (las
+// pestañas saltan a cada una); al imprimir sale cada una en su página, con la vista que esté puesta.
 const SHEETS = [
   { key: 'resumen', label: 'Resumen' },
-  { key: 'saldos', label: 'Saldos' },
-  { key: 'entradas', label: 'Entradas' },
-  { key: 'gastos', label: 'Gastos' },
+  { key: 'movimientos', label: 'Movimientos' },
 ] as const;
 type SheetKey = (typeof SHEETS)[number]['key'];
+
+/** Cómo se ven los movimientos: día a día (por defecto) o agrupados por categoría. */
+const VIEWS = [
+  { key: 'dia', label: 'Día a día' },
+  { key: 'categoria', label: 'Por categoría' },
+] as const;
+type ViewKey = (typeof VIEWS)[number]['key'];
 
 /** Movimientos que van pegados a la cabecera de cada categoría al imprimir. */
 const HEAD_ROWS = 4;
@@ -36,17 +40,14 @@ const MAX_MOVEMENTS = 5000;
 
 type LinkFn = (p: Record<string, string | number | null | undefined>) => string;
 
-/** Edición de categoría o comentario de un movimiento, igual que en Movimientos. */
-type Edit = { categoryId?: number | null | 'auto'; label?: string | null };
-/** La misma edición en uno o varios movimientos (una nómina, en todos sus pagos). */
-type OnEdit = (ids: number[], edit: Edit) => void;
-
 export function ReportPage({ params }: { params: Record<string, string> }) {
   const { accounts, categories, reload: reloadShared, dates } = useShared();
   const range: DateRange = params.from && params.to ? { from: params.from, to: params.to } : presetRange('today');
   const accountId = params.account ?? '';
-  // Las tres hojas se muestran apiladas; la navegación salta a cada una.
+  // Las hojas se muestran apiladas; la navegación salta a cada una.
   const [activeSheet, setActiveSheet] = useState<SheetKey>('resumen');
+  // Cómo se ven los movimientos: día a día al abrir el informe.
+  const [view, setView] = useState<ViewKey>('dia');
   // En móvil la navegación se pliega tras una flecha flotante para no tapar el contenido.
   const [navOpen, setNavOpen] = useState(false);
 
@@ -223,34 +224,38 @@ export function ReportPage({ params }: { params: Record<string, string> }) {
             <SummarySheet report={report} movementsLink={movementsLink} movements={ledger.data} onEdit={saveEdit} />
             <NoteCard note={report.note} onSave={saveNote} />
           </Sheet>
-          <Sheet id="hoja-saldos">
-            {header(2, accountId ? 'Saldo día a día' : 'Saldo consolidado día a día')}
-            <BalanceSheet
-              data={balances.data}
-              error={balances.error ?? ledger.error}
-              movements={ledger.data}
-              hasCredit={report.totals.hasCredit}
-              hasCards={report.totals.hasCards}
-              expectedClosing={report.totals.hasCredit ? report.totals.availableClosing : report.totals.closing}
-              scope={scopeName}
-              caption={`${scopeName} · ${periodText(period)}`}
-              imageName={`${reportFileName(period, scopeName).replace(/^Informe/, 'Saldo')}.png`}
-              onEdit={saveEdit}
-            />
-          </Sheet>
-          <Sheet id="hoja-entradas">
-            {header(3, 'Lo que entró')}
-            <IncomeSheet movements={income.data} expectedTotal={report.totals.income} onEdit={(m, edit) => saveEdit([m.id], edit)} />
-          </Sheet>
-          <Sheet id="hoja-gastos">
-            {header(4, 'En qué se gastó')}
-            <ExpensesSheet
-              movements={expenses.data}
-              expectedTotal={report.totals.expenses}
-              categories={categories}
-              onEditOne={(m, edit) => saveEdit([m.id], edit)}
-              onEditAll={saveEdit}
-            />
+          <Sheet id="hoja-movimientos">
+            {header(2, view === 'dia' ? (accountId ? 'Saldo día a día' : 'Saldo consolidado día a día') : 'Entradas y gastos por categoría')}
+            <div className="view-toggle no-print" role="group" aria-label="Cómo ver los movimientos">
+              {VIEWS.map((v) => (
+                <button key={v.key} className={view === v.key ? 'chip active' : 'chip'} aria-pressed={view === v.key} onClick={() => setView(v.key)}>
+                  {v.label}
+                </button>
+              ))}
+            </div>
+            {view === 'dia' ? (
+              <BalanceSheet
+                data={balances.data}
+                error={balances.error ?? ledger.error}
+                movements={ledger.data}
+                hasCredit={report.totals.hasCredit}
+                hasCards={report.totals.hasCards}
+                expectedClosing={report.totals.hasCredit ? report.totals.availableClosing : report.totals.closing}
+                scope={scopeName}
+                caption={`${scopeName} · ${periodText(period)}`}
+                imageName={`${reportFileName(period, scopeName).replace(/^Informe/, 'Saldo')}.png`}
+                onEdit={saveEdit}
+              />
+            ) : (
+              <CategorySheet
+                income={income.data}
+                expenses={expenses.data}
+                expectedIncome={report.totals.income}
+                expectedExpenses={report.totals.expenses}
+                categories={categories}
+                onEdit={saveEdit}
+              />
+            )}
           </Sheet>
         </>
       )}
@@ -474,23 +479,10 @@ export function SummarySheet({
   );
 }
 
-// ---------- Hoja 2: Saldo consolidado día a día ----------
+// ---------- Hoja 2, vista "día a día" (la que trae el informe): el saldo de cada día ----------
 
 /** Ancho del gráfico al imprimir: la hoja A4 menos los márgenes y el borde de su tarjeta. */
 const PRINT_WIDTH = 660;
-
-/** "mié 18/11" */
-const dayMonth = (day: string) => shortDate(day, true).slice(0, -5);
-
-/** Si el detalle día a día muestra los traspasos con cuentas propias (al comienzo, sí): se recuerda en este navegador. */
-const SHOW_INTERNAL_KEY = 'syncbanks.traspasos';
-const savedShowInternal = () => {
-  try {
-    return localStorage.getItem(SHOW_INTERNAL_KEY) !== '0';
-  } catch {
-    return true;
-  }
-};
 
 /** Qué se sabe del saldo de ese día por las cartolas que se descargaron. */
 export function seenText(p: TimelinePoint): string {
@@ -533,15 +525,7 @@ export function BalanceSheet({
 }) {
   const { categories, dates } = useShared();
   const chartCard = useRef<HTMLElement>(null);
-  const [showInternal, setShowInternal] = useState(savedShowInternal);
-  const toggleInternal = (show: boolean) => {
-    setShowInternal(show);
-    try {
-      localStorage.setItem(SHOW_INTERNAL_KEY, show ? '1' : '0');
-    } catch {
-      // Sin almacenamiento (ventana privada): vale para esta visita.
-    }
-  };
+  const [showInternal, setShowInternal] = useShowInternal();
   const series = useMemo(() => (data ? timelines(data) : null), [data]);
   const ledgerDays = useMemo(
     () => (data && movements ? dayLedger(data, movements, dates, showInternal) : null),
@@ -620,264 +604,16 @@ export function BalanceSheet({
         </table>
       </section>
 
-      <div className="ledger-head">
-        <h2 className="ledger-title">Detalle día a día</h2>
-        <label className="no-print">
-          <input type="checkbox" checked={showInternal} onChange={(e) => toggleInternal(e.target.checked)} /> Mostrar traspasos internos
-        </label>
-      </div>
-      <p className="muted small ledger-note">
-        Saldo relativo: el {total ? 'consolidado' : 'saldo'} después de cada movimiento, en el orden de la cartola de cada cuenta. Dentro
-        del día es aproximado, porque el banco no da la hora; el del final de cada día es el real.{' '}
-        {showInternal
-          ? 'Los traspasos con cuentas propias van atenuados y no suman ni restan: un abono en una cuenta y un cargo en otra se compensan.'
-          : 'Sin los traspasos con cuentas propias: un abono en una cuenta y un cargo en otra se compensan, así que no suman ni restan.'}{' '}
-        Si en un día no se compensan, lo que queda va en una línea.
-        {hasCredit && ' Los giros y amortizaciones de la línea de crédito no van: no cambian el disponible.'}
-      </p>
-      {movements && movements.length >= MAX_MOVEMENTS && (
-        <p className="warning">El período tiene más de 5.000 movimientos: al detalle le pueden faltar algunos.</p>
-      )}
-      {ledgerDays ? (
-        <LedgerTable days={ledgerDays} opening={main.points[0].value} copy={{ scope, multi: total !== null, categories, dates }} onEdit={onEdit} />
-      ) : (
-        <p className="muted">Cargando…</p>
-      )}
-    </>
-  );
-}
-
-/** Movimientos de cada día con el saldo relativo que deja cada uno, y el saldo con que terminó el día. */
-function LedgerTable({ days, opening, copy, onEdit }: { days: LedgerDay[]; opening: number; copy: DayCardOptions; onEdit: (ids: number[], edit: Edit) => void }) {
-  const { multi, categories } = copy;
-  const cols = multi ? 7 : 6;
-  const commentCell = (items: Movement[]) => (
-    <td className="small" data-label="Comentario">
-      <CommentField items={items} onEdit={onEdit} />
-    </td>
-  );
-  const categoryCell = (items: Movement[]) => (
-    <td data-label="Categoría">
-      <CategoryField items={items} categories={categories} onEdit={onEdit} />
-    </td>
-  );
-  const amounts = (amount: number, balance: number) => (
-    <>
-      <td className="num pos" data-label="Entró">
-        {amount > 0 ? clp(amount) : ''}
-      </td>
-      <td className="num neg" data-label="Salió">
-        {amount < 0 ? clp(-amount) : ''}
-      </td>
-      <td className="num" data-label="Saldo relativo">
-        {clp(balance)}
-      </td>
-    </>
-  );
-  const account = (m: Movement) =>
-    multi && (
-      <td className="nowrap small" data-label="Cuenta">
-        {m.account_name}
-      </td>
-    );
-  const row = (r: LedgerRow) => {
-    if (r.type === 'gap') {
-      return (
-        <tr key="gap" className="ledger-gap">
-          <td colSpan={cols - 3} className="detail-cell">
-            No cuadra con el día anterior: falta o sobra algún movimiento por cargar
-          </td>
-          {amounts(r.amount, r.balance)}
-        </tr>
-      );
-    }
-    if (r.type === 'internal') {
-      return (
-        <tr key="internal" className="internal">
-          <td colSpan={cols - 3} className="detail-cell">
-            Traspasos con cuentas propias que no se compensan en el día
-          </td>
-          {amounts(r.amount, r.balance)}
-        </tr>
-      );
-    }
-    if (r.type === 'movement') {
-      return (
-        <tr key={r.m.id} className={r.m.system_key === 'internal' ? 'internal' : undefined}>
-          {account(r.m)}
-          <td className="detail-cell">
-            {movementTitle(r.m)}
-            {r.m.provisional === 1 && <small className="badge">provisorio</small>}
-            <MovedBadge items={[r.m]} />
-          </td>
-          {commentCell([r.m])}
-          {categoryCell([r.m])}
-          {amounts(r.amount, r.balance)}
-        </tr>
-      );
-    }
-    return (
-      <tr key={r.key}>
-        {account(r.items[0])}
-        <td className="detail-cell">
-          Nómina Pago Fácil · {r.items.length} pagos
-          {r.batchesInDay > 1 && ` · nómina ${r.batch} de ${r.batchesInDay}`}
-          <MovedBadge items={r.items} />
-        </td>
-        {commentCell(r.items)}
-        {categoryCell(r.items)}
-        {amounts(r.amount, r.balance)}
-      </tr>
-    );
-  };
-
-  // Cada día es una tarjeta, como las categorías en Gastos: entre una y otra, un respiro.
-  const gap = (
-    <tbody className="group-gap-body" aria-hidden="true">
-      <tr className="group-gap">
-        <td colSpan={cols} />
-      </tr>
-    </tbody>
-  );
-
-  return (
-    <table className="detail grouped ledger">
-      <thead>
-        <tr>
-          {multi && <th>Cuenta</th>}
-          <th>Detalle</th>
-          <th>Comentario</th>
-          <th>Categoría</th>
-          <th className="num">Entró</th>
-          <th className="num">Salió</th>
-          <th className="num">Saldo relativo</th>
-        </tr>
-      </thead>
-      <tbody className="category-group group-end ledger-single">
-        <tr className="group-header">
-          <th colSpan={cols - 1}>Saldo inicial · al empezar el {dayMonth(days[0].day)}</th>
-          <th className="num">{clp(opening)}</th>
-        </tr>
-      </tbody>
-      {days.map((d) => (
-        <Fragment key={d.day}>
-          {gap}
-          {d.rows.length === 0 ? (
-            <tbody className="category-group group-end ledger-single quiet">
-              <tr className="group-header">
-                <th colSpan={cols - 1}>
-                  {shortDate(d.day, true)} <small>· {d.hiddenInternal ? 'solo traspasos con cuentas propias' : 'sin movimientos'}</small>
-                </th>
-                <th className="num">{clp(d.closing)}</th>
-              </tr>
-            </tbody>
-          ) : (
-            <tbody className="category-group group-end">
-              <tr className="group-header">
-                <th colSpan={cols - 1}>{shortDate(d.day, true)}</th>
-                <th className="num">
-                  {/* La foto de la tarjeta del día, para pegarla en un chat o un correo. */}
-                  <CopyImageButton
-                    filename={`Saldo ${d.day.split('-').reverse().join('-')} - ${copy.scope}.png`.replace(/[\/:*?"<>|]/g, '')}
-                    image={() => {
-                      const { svg, width, height } = dayCardSvg(d, copy);
-                      return svgToPng(svg, width, height);
-                    }}
-                  />
-                </th>
-              </tr>
-              {d.rows.map(row)}
-              <tr className="group-subtotal">
-                <td colSpan={cols - 3}>Saldo al final del {dayMonth(d.day)}</td>
-                <td className="num pos">{d.income ? clp(d.income) : ''}</td>
-                <td className="num neg">{d.expenses ? clp(d.expenses) : ''}</td>
-                <td className="num">{clp(d.closing)}</td>
-              </tr>
-            </tbody>
-          )}
-          {/* Otra tarjeta, que se copia aparte: el saldo final de cada cuenta y de qué cartola sale; suman el del día. */}
-          {(d.rows.length > 0 || d.accounts.some((a) => a.cartolas > 0)) && (
-            <>
-              {gap}
-              <tbody className="category-group group-end ledger-balances">
-                <tr className="group-header">
-                  <th colSpan={cols - 1}>Saldo final por cuenta · {dayMonth(d.day)}</th>
-                  <th className="num">
-                    <CopyImageButton
-                      filename={`Saldos ${d.day.split('-').reverse().join('-')} - ${copy.scope}.png`.replace(/[\/:*?"<>|]/g, '')}
-                      image={() => {
-                        const { svg, width, height } = balancesCardSvg(d, copy);
-                        return svgToPng(svg, width, height);
-                      }}
-                    />
-                  </th>
-                </tr>
-                {d.accounts.map((a) => (
-                  <tr key={a.accountId} className="ledger-account">
-                    <td colSpan={cols - 1} className="detail-cell">
-                      {a.name} <small className="muted">· {accountNote(a)}</small>
-                    </td>
-                    <td className="num" data-label="Saldo final">
-                      {clp(a.available)}
-                    </td>
-                  </tr>
-                ))}
-                <tr className="group-subtotal">
-                  <td colSpan={cols - 1}>{multi ? 'Total de las cuentas' : 'Saldo final'}</td>
-                  <td className="num">{clp(d.closing)}</td>
-                </tr>
-              </tbody>
-            </>
-          )}
-        </Fragment>
-      ))}
-    </table>
-  );
-}
-
-// Comentario y categoría de uno o varios movimientos (una nómina, en todos sus pagos), editables en pantalla como en
-// Gastos. Al imprimir queda el texto: de una nómina, todos sus comentarios distintos.
-
-function CommentField({ items, onEdit }: { items: Movement[]; onEdit: OnEdit }) {
-  const same = new Set(items.map((m) => m.label ?? '')).size === 1;
-  return (
-    <>
-      <span className="no-print">
-        <LabelInput
-          value={same ? (items[0].label ?? '') : ''}
-          placeholder={same ? '' : '(varias)'}
-          fromRule={same && items[0].label_source === 'rule'}
-          onCommit={(label) => onEdit(items.map((m) => m.id), { label })}
-        />
-      </span>
-      <span className="print-only">{[...new Set(items.map((m) => m.label).filter(Boolean))].join(' · ')}</span>
-    </>
-  );
-}
-
-function CategoryField({ items, categories, onEdit }: { items: Movement[]; categories: Category[]; onEdit: OnEdit }) {
-  const same = new Set(items.map((m) => m.category_id)).size === 1;
-  const c = same ? categories.find((x) => x.id === items[0].category_id) : undefined;
-  return (
-    <>
-      <span className="no-print">
-        <CategorySelect
-          value={same ? items[0].category_id : null}
-          source={items.length === 1 ? items[0].category_source : undefined}
-          placeholder={same ? undefined : '(varias)'}
-          onChange={(categoryId) => onEdit(items.map((m) => m.id), { categoryId })}
-        />
-      </span>
-      <span className="print-only">
-        {c ? (
-          <>
-            <span className="dot" style={{ background: c.color }} />
-            {c.name}
-          </>
-        ) : (
-          <span className="muted">{same ? 'Sin categoría' : '(varias)'}</span>
-        )}
-      </span>
+      <DayLedger
+        days={ledgerDays}
+        opening={main.points[0].value}
+        copy={{ scope, multi: total !== null, categories, dates }}
+        hasCredit={hasCredit}
+        truncated={(movements?.length ?? 0) >= MAX_MOVEMENTS}
+        showInternal={showInternal}
+        onShowInternal={setShowInternal}
+        onEdit={onEdit}
+      />
     </>
   );
 }
@@ -913,141 +649,93 @@ function TimelineHead({ timeline, measure, action }: { timeline: Timeline; measu
   );
 }
 
-// ---------- Hoja 3: Entradas ----------
+// ---------- Hoja 2, vista "por categoría": las entradas y los gastos juntos ----------
 
-function IncomeSheet({ movements, expectedTotal, onEdit }: { movements: Movement[] | null; expectedTotal: number; onEdit: (m: Movement, edit: Edit) => void }) {
-  const { dates } = useShared();
-  const rows = useMemo(() => chronological(movements ?? [], dates), [movements, dates]);
-  if (!movements) return <p className="muted">Cargando…</p>;
-  const total = rows.reduce((s, m) => s + m.amount, 0);
-  return (
-    <>
-      <TotalMismatch total={total} expected={expectedTotal} />
-      <table className="detail">
-        <thead>
-          <tr>
-            <th>Fecha</th>
-            <th>Entró a</th>
-            <th>Desde</th>
-            <th className="no-print">Comentario</th>
-            <th className="no-print">Categoría</th>
-            <th className="num">Monto</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((m) => (
-            <tr key={m.id}>
-              <td className="nowrap" data-label="Fecha">{shortDate(dayOf(m, dates))}</td>
-              <td className="nowrap" data-label="Cuenta">{m.account_name}</td>
-              <td className="detail-cell">
-                {movementTitle(m)}
-                {m.provisional === 1 && <small className="badge">provisorio</small>}
-                <MovedBadge items={[m]} />
-              </td>
-              <td className="no-print" data-label="Comentario">
-                <LabelInput value={m.label ?? ''} fromRule={m.label_source === 'rule'} onCommit={(label) => onEdit(m, { label })} />
-              </td>
-              <td className="no-print" data-label="Categoría">
-                <CategorySelect value={m.category_id} source={m.category_source} onChange={(categoryId) => onEdit(m, { categoryId })} />
-              </td>
-              <td className="num amount-cell" data-label="Monto">{clp(m.amount)}</td>
-            </tr>
-          ))}
-        </tbody>
-        <tfoot>
-          <tr className="grand-total">
-            <td colSpan={3}>Total entró · {rows.length} movimientos</td>
-            <td className="no-print" colSpan={2} />
-            <td className="num">{clp(total)}</td>
-          </tr>
-        </tfoot>
-      </table>
-    </>
-  );
-}
-
-// ---------- Hoja 4: Gastos por categoría ----------
-
-function ExpensesSheet({
-  movements,
-  expectedTotal,
+/**
+ * Lo que entró y lo que salió en el período, en una sola lista agrupada por categoría: primero lo que no tiene
+ * categoría, para asignarla rápido desde el informe, y después de la que más mueve a la que menos. Cada grupo lleva
+ * su entró y su salió, porque una categoría puede tener de los dos.
+ */
+function CategorySheet({
+  income,
+  expenses,
+  expectedIncome,
+  expectedExpenses,
   categories,
-  onEditOne,
-  onEditAll,
+  onEdit,
 }: {
-  movements: Movement[] | null;
-  expectedTotal: number;
+  income: Movement[] | null;
+  expenses: Movement[] | null;
+  expectedIncome: number;
+  expectedExpenses: number;
   categories: Category[];
-  onEditOne: (m: Movement, edit: Edit) => void;
-  onEditAll: (ids: number[], edit: Edit) => void;
+  onEdit: OnEdit;
 }) {
   const { dates } = useShared();
+  const movements = useMemo(() => (income && expenses ? [...income, ...expenses] : null), [income, expenses]);
   const groups = useMemo(() => groupByCategory(movements ?? [], categories, dates), [movements, categories, dates]);
   if (!movements) return <p className="muted">Cargando…</p>;
-  const total = groups.reduce((s, g) => s + g.total, 0);
-  const renderRow = (r: DisplayRow) =>
-    r.type === 'single' ? (
-      <tr key={r.m.id}>
-        <td className="nowrap" data-label="Fecha">{shortDate(dayOf(r.m, dates))}</td>
-        <td className="nowrap small" data-label="Cuenta">{r.m.account_name}</td>
+  const sums = (items: Movement[]) => ({
+    income: items.reduce((s, m) => s + (m.direction === 'A' ? m.amount : 0), 0),
+    expenses: items.reduce((s, m) => s + (m.direction === 'C' ? m.amount : 0), 0),
+  });
+  const itemsOf = (g: CategoryGroup) => g.rows.flatMap((r) => (r.type === 'single' ? [r.m] : r.items));
+  const total = sums(movements);
+
+  const amounts = (items: Movement[]) => {
+    const s = sums(items);
+    return (
+      <>
+        <td className="num pos amount-cell" data-label="Entró">
+          {s.income ? clp(s.income) : ''}
+        </td>
+        <td className="num neg amount-cell" data-label="Salió">
+          {s.expenses ? clp(s.expenses) : ''}
+        </td>
+      </>
+    );
+  };
+
+  const renderRow = (r: DisplayRow) => {
+    const items = r.type === 'single' ? [r.m] : r.items;
+    return (
+      <tr key={r.type === 'single' ? r.m.id : r.key}>
+        <td className="nowrap" data-label="Fecha">
+          {shortDate(dayOf(items[0], dates))}
+        </td>
+        <td className="nowrap small" data-label="Cuenta">
+          {items[0].account_name}
+        </td>
         <td className="detail-cell">
-          {movementTitle(r.m)}
-          {r.m.provisional === 1 && <small className="badge">provisorio</small>}
-          <MovedBadge items={[r.m]} />
-        </td>
-        {/* El comentario editable solo en pantalla; al imprimir queda el texto. */}
-        <td className="small" data-label="Comentario">
-          <span className="no-print">
-            <LabelInput value={r.m.label ?? ''} fromRule={r.m.label_source === 'rule'} onCommit={(label) => onEditOne(r.m, { label })} />
-          </span>
-          <span className="print-only">{r.m.label}</span>
-        </td>
-        <td className="no-print" data-label="Categoría">
-          <CategorySelect value={r.m.category_id} source={r.m.category_source} onChange={(categoryId) => onEditOne(r.m, { categoryId })} />
-        </td>
-        <td className="num amount-cell" data-label="Monto">{clp(r.m.amount)}</td>
-      </tr>
-    ) : (
-      (() => {
-        const ids = r.items.map((m) => m.id);
-        const label = new Set(r.items.map((m) => m.label ?? '')).size === 1 ? r.items[0].label : '';
-        const singleCategory = new Set(r.items.map((m) => m.category_id)).size === 1;
-        // Impreso: todos los comentarios distintos de la nómina, aunque no sean iguales en todos los pagos.
-        const comments = [...new Set(r.items.map((m) => m.label).filter(Boolean))].join(' · ');
-        return (
-          <tr key={r.key}>
-            <td className="nowrap" data-label="Fecha">{shortDate(dayOf(r.items[0], dates))}</td>
-            <td className="nowrap small" data-label="Cuenta">{r.items[0].account_name}</td>
-            <td className="detail-cell">
+          {r.type === 'single' ? (
+            <>
+              {movementTitle(r.m)}
+              {r.m.provisional === 1 && <small className="badge">provisorio</small>}
+            </>
+          ) : (
+            <>
               Nómina Pago Fácil · {r.items.length} pagos
               {r.batchesInDay > 1 && ` · nómina ${r.batch} de ${r.batchesInDay}`}
-              <MovedBadge items={r.items} />
-            </td>
-            <td className="small" data-label="Comentario">
-              <span className="no-print">
-                <LabelInput
-                  value={label ?? ''}
-                  placeholder={label === '' ? '(varias)' : ''}
-                  onCommit={(l) => onEditAll(ids, { label: l })}
-                />
-              </span>
-              <span className="print-only">{comments}</span>
-            </td>
-            <td className="no-print" data-label="Categoría">
-              <CategorySelect
-                value={singleCategory ? r.items[0].category_id : null}
-                placeholder={singleCategory ? '— Sin categoría —' : '(varias)'}
-                onChange={(categoryId) => onEditAll(ids, { categoryId })}
-              />
-            </td>
-            <td className="num amount-cell" data-label="Monto">{clp(r.items.reduce((s, m) => s + m.amount, 0))}</td>
-          </tr>
-        );
-      })()
+            </>
+          )}
+          <MovedBadge items={items} />
+        </td>
+        <td className="small" data-label="Comentario">
+          <CommentField items={items} onEdit={onEdit} />
+        </td>
+        {/* La categoría no se imprime: ya la dice la cabecera del grupo. */}
+        <td className="no-print" data-label="Categoría">
+          <CategoryField items={items} categories={categories} onEdit={onEdit} />
+        </td>
+        {amounts(items)}
+      </tr>
     );
+  };
+
   return (
     <>
-      <TotalMismatch total={total} expected={expectedTotal} />
+      <TotalMismatch total={total.income} expected={expectedIncome} what="lo que entró" />
+      <TotalMismatch total={total.expenses} expected={expectedExpenses} what="lo que salió" />
       <table className="detail grouped">
         <thead>
           <tr>
@@ -1056,10 +744,15 @@ function ExpensesSheet({
             <th>Detalle</th>
             <th>Comentario</th>
             <th className="no-print">Categoría</th>
-            <th className="num">Monto</th>
+            <th className="num">Entró</th>
+            <th className="num">Salió</th>
           </tr>
         </thead>
         {groups.map((g, i) => {
+          const items = itemsOf(g);
+          const s = sums(items);
+          // El porcentaje va contra el total del lado que mueve la categoría: casi todas son de entradas o de gastos.
+          const side = s.expenses >= s.income ? { value: s.expenses, of: total.expenses, text: 'de lo que salió' } : { value: s.income, of: total.income, text: 'de lo que entró' };
           // La cabecera viaja con los primeros movimientos: al imprimir no queda sola al pie de una página.
           const head = g.rows.slice(0, HEAD_ROWS);
           const rest = g.rows.slice(HEAD_ROWS);
@@ -1067,16 +760,19 @@ function ExpensesSheet({
             <tr className="group-subtotal">
               <td colSpan={4}>Subtotal {g.name}</td>
               <td className="no-print" />
-              <td className="num">{clp(g.total)}</td>
+              {amounts(items)}
             </tr>
           );
           return (
             <Fragment key={String(g.categoryId)}>
               <tbody className={`category-group category-head ${rest.length ? '' : 'group-end'}`}>
                 <tr className="group-header">
-                  <th colSpan={6}>
+                  <th colSpan={7}>
                     <span className="dot" style={{ background: g.color ?? 'var(--muted)' }} />
-                    {g.name} <small className="muted">· {g.count} mov. · {total ? Math.round((g.total / total) * 100) : 0}%</small>
+                    {g.name}{' '}
+                    <small className="muted">
+                      · {g.count} mov. · {side.of ? Math.round((side.value / side.of) * 100) : 0}% {side.text}
+                    </small>
                   </th>
                 </tr>
                 {head.map(renderRow)}
@@ -1092,7 +788,7 @@ function ExpensesSheet({
               {i < groups.length - 1 && (
                 <tbody className="group-gap-body" aria-hidden="true">
                   <tr className="group-gap">
-                    <td colSpan={6} />
+                    <td colSpan={7} />
                   </tr>
                 </tbody>
               )}
@@ -1101,7 +797,7 @@ function ExpensesSheet({
         })}
       </table>
 
-      {/* Cierre de la hoja: una línea por categoría y el total de lo que salió. */}
+      {/* Cierre de la hoja: una línea por categoría, y el total de lo que entró y lo que salió. */}
       <section className="card category-summary">
         <h2>Resumen por categoría</h2>
         <table className="compact">
@@ -1109,29 +805,32 @@ function ExpensesSheet({
             <tr>
               <th>Categoría</th>
               <th className="num">Movimientos</th>
-              <th className="num">%</th>
-              <th className="num">Monto</th>
+              <th className="num">Entró</th>
+              <th className="num">Salió</th>
             </tr>
           </thead>
           <tbody>
-            {groups.map((g) => (
-              <tr key={String(g.categoryId)}>
-                <td>
-                  <span className="dot" style={{ background: g.color ?? 'var(--muted)' }} />
-                  {g.name}
-                </td>
-                <td className="num">{g.count}</td>
-                <td className="num">{total ? Math.round((g.total / total) * 100) : 0}%</td>
-                <td className="num">{clp(g.total)}</td>
-              </tr>
-            ))}
+            {groups.map((g) => {
+              const s = sums(itemsOf(g));
+              return (
+                <tr key={String(g.categoryId)}>
+                  <td>
+                    <span className="dot" style={{ background: g.color ?? 'var(--muted)' }} />
+                    {g.name}
+                  </td>
+                  <td className="num">{g.count}</td>
+                  <td className="num pos">{s.income ? clp(s.income) : ''}</td>
+                  <td className="num neg">{s.expenses ? clp(s.expenses) : ''}</td>
+                </tr>
+              );
+            })}
           </tbody>
           <tfoot>
             <tr className="grand-total">
-              <td>Total salió</td>
-              <td className="num">{movements.length}</td>
-              <td className="num">{total ? '100%' : ''}</td>
-              <td className="num">{clp(total)}</td>
+              <td>Total · {movements.length} movimientos</td>
+              <td className="num" />
+              <td className="num pos">{clp(total.income)}</td>
+              <td className="num neg">{clp(total.expenses)}</td>
             </tr>
           </tfoot>
         </table>
@@ -1141,11 +840,12 @@ function ExpensesSheet({
 }
 
 /** Control: el detalle debe sumar lo mismo que el resumen. */
-function TotalMismatch({ total, expected }: { total: number; expected: number }) {
+function TotalMismatch({ total, expected, what }: { total: number; expected: number; what?: string }) {
   if (total === expected) return null;
   return (
     <p className="warning">
-      El detalle suma {clp(total)} pero el resumen dice {clp(expected)}. Puede que haya más de 5.000 movimientos en el período.
+      El detalle de {what ?? 'los movimientos'} suma {clp(total)} pero el resumen dice {clp(expected)}. Puede que haya más de 5.000 movimientos en el
+      período.
     </p>
   );
 }

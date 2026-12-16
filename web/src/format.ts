@@ -14,6 +14,9 @@ export function shortDate(iso: string, withWeekday = false): string {
   return `${date.toLocaleDateString('es-CL', { weekday: 'short' }).replace('.', '')} ${base}`;
 }
 
+/** "lun 13/10": el día sin el año, para los títulos del detalle día a día. */
+export const dayMonth = (day: string) => shortDate(day, true).slice(0, -5);
+
 const CHILE = new Intl.DateTimeFormat('en-CA', {
   timeZone: 'America/Santiago',
   year: 'numeric',
@@ -53,13 +56,16 @@ export interface DateRange {
 
 export type PresetKey = 'today' | 'friday' | 'week' | 'month' | 'lastMonth' | 'last30';
 
+/**
+ * Los atajos que se muestran: "Hoy" (el que trae el informe al abrirlo) y tres más. "Esta semana" y "Últimos 30
+ * días" no van: se pisan con "Desde el viernes" y con "Este mes". `presetRange` sigue entendiendo todas las claves,
+ * porque el Diario arranca en los últimos 30 días.
+ */
 export const PRESETS: Array<{ key: PresetKey; label: string }> = [
   { key: 'today', label: 'Hoy' },
   { key: 'friday', label: 'Desde el viernes' },
-  { key: 'week', label: 'Esta semana' },
   { key: 'month', label: 'Este mes' },
   { key: 'lastMonth', label: 'Mes pasado' },
-  { key: 'last30', label: 'Últimos 30 días' },
 ];
 
 /**

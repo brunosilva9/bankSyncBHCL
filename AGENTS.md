@@ -75,10 +75,11 @@ web/src/
   api.ts            # cliente HTTP y tipos de la API
   App.tsx, router.ts, data.tsx
   pages/            # LoginPage, ImportPage, MovementsPage, PayrollPage, ReportPage, DailyPage, SettingsPage, UsersPage
-  components/       # BalanceChart, CategorySelect, CopyButton, CopyImageButton, DatesSelect, LabelInput, MovedBadge,
-                    # RangePicker, RealDateSelect
+  components/       # BalanceChart, CategorySelect, CopyButton, CopyImageButton, DatesSelect,
+                    # DayLedger (el detalle día a día: lo muestran igual el informe y el Diario),
+                    # LabelInput, MovedBadge, RangePicker, RealDateSelect
   clipboard.ts      # copiar texto y tabla HTML (con respaldo por execCommand sin HTTPS) o una imagen al portapapeles
-  format.ts, payroll.ts, reportDetail.ts, dailyCopy.ts, seen.ts, balances.ts, chartImage.ts, ledgerImage.ts (+ sus .test.ts)
+  format.ts, payroll.ts, reportDetail.ts, seen.ts, balances.ts, chartImage.ts, ledgerImage.ts (+ sus .test.ts)
 ```
 
 ## Convenciones
@@ -212,6 +213,9 @@ la primera casilla libre es la siguiente tarea.
         observado. Hoy el *Diario* compara cada cartola con la anterior (`hitosOf` en `domain/daily.ts`).
   - [ ] `job_runs`: registrar cada vuelta del cierre automático y avisar en la app si falló (hoy solo va
         al log del server).
+  - [ ] Dónde se ven los cierres: el *Diario* pasó a ser el detalle día a día, así que la app ya no muestra los cierres
+        ni las cartolas de cada día con su ✓ (el server los sigue guardando, y `/api/daily` los sigue entregando). Si
+        hacen falta, hay que decidir en qué página van.
   - [ ] Aviso diario sin montos (correo o ntfy) con el enlace y el hash del cierre. PDF automático solo
         si hace falta (Chromium sin pantalla, en un servicio aparte).
 - [ ] **Fase 4 — Seguridad para operación desatendida** (plan §4). Va antes de abrir la ingesta.
@@ -239,6 +243,23 @@ la primera casilla libre es la siguiente tarea.
       comentario); faltan los de las demás páginas.
 
 ### Hecho
+
+- **El *Diario* es el detalle día a día, y el informe quedó en dos hojas.** Lo que mostraba el *Diario* (un día por
+      fila con sus cartolas, el ✓ de si cuadraban y el estado del cierre, y la línea de tiempo del día abierto) no le
+      servía al usuario: ahora muestra el mismo detalle día a día del informe.
+      - `web/src/components/DayLedger.tsx`: salió de `ReportPage` (la tabla de días, `CommentField`, `CategoryField`, la
+        nota del saldo relativo y la casilla *Mostrar traspasos internos*, ahora `useShowInternal`); lo usan las dos
+        páginas. `ledgerMain` (`balances.ts`) da la línea de la que cuelga, y `dayMonth` se fue a `format.ts`.
+      - El informe pasó de cuatro hojas a dos: *Resumen* y *Movimientos*, con un toggle entre *Día a día* (lo que trae
+        al abrirlo: gráfico, lista y detalle) y *Por categoría*, que junta las hojas *Entradas* y *Gastos* en una sola
+        lista agrupada, con el entró y el salió de cada categoría y el porcentaje del lado que mueve.
+      - Los atajos de rango quedaron en cuatro: *Hoy*, *Desde el viernes*, *Este mes* y *Mes pasado*. `presetRange`
+        sigue entendiendo `week` y `last30`, porque el *Diario* arranca en los últimos 30 días.
+      - Se fueron `web/src/dailyCopy.ts` (el *Copiar* como texto del día abierto) y el CSS del Diario viejo. Quedaron
+        sin uso `CopyButton`, `groupDayPayroll`/`payrollTitle` (`payroll.ts`) y `earlierTitle`/`laterTitle` (`seen.ts`).
+        `/api/daily` y `/api/daily/:day` siguen en el server (los cierres usan `dayDetail`), pero la web ya no los llama.
+      - Tests: `web/src/pages/DailyPage.test.tsx` de nuevo (el detalle, qué pide a la API y la edición) y dos casos en
+        `ReportPage.test.tsx` para las dos vistas.
 
 - **El día termina a las 02:00.** El cierre era a las 02:00 para que una transferencia hecha pasada la medianoche, o una
       cartola que no se alcanzó a bajar antes, contaran en el día anterior; pero la fecha real tomaba el día de calendario de la

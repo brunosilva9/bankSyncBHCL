@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NOTE_MAX, type BalancePoint, type Category, type DailyBalances, type Movement, type Report, type ReportNote } from '../api';
 import { DataProvider } from '../data';
 import { clp } from '../format';
-import { BalanceSheet, NoteCard, SummarySheet } from './ReportPage';
+import { BalanceSheet, NoteCard, ReportPage, SummarySheet } from './ReportPage';
 
 const saved = (text: string): ReportNote => ({ text, updated_at: '2026-10-30 12:00:00', username: 'admin' });
 const okSave = () => vi.fn<(text: string) => Promise<void>>().mockResolvedValue(undefined);
@@ -401,5 +401,194 @@ describe('SummarySheet (la sección de nóminas del resumen)', () => {
     summary(null);
     expect(within(payrollRow()).getAllByRole('cell').map((c) => c.textContent)).toEqual(['lun 16/11/2026', 'Cuenta Dos', 'Sueldo · Bono', '', '2', '$500']);
     expect(payrollRow().querySelector('input')).toBeNull();
+  });
+});
+
+describe('ReportPage (las dos hojas y las dos vistas de los movimientos)', () => {
+  // Datos ficticios: una cuenta, una entrada el viernes 13 y un gasto el sábado 14 de noviembre de 2026.
+  const mv = (id: number, date: string, amount: number, direction: 'A' | 'C', description: string, categoryId: number): Movement => ({
+    id,
+    account_id: 1,
+    account_name: 'Cuenta Uno',
+    date,
+    seq: 0,
+    amount,
+    direction,
+    description,
+    doc_number: null,
+    kind: 'other',
+    counterparty: null,
+    payee_name: null,
+    category_id: categoryId,
+    category_source: 'auto',
+    label: null,
+    label_source: null,
+    note: null,
+    balance_after: null,
+    provisional: 0,
+    payroll_batch: null,
+    payroll_split_after: 0,
+    installments: null,
+    installment_amount: null,
+    system_key: null,
+    first_seen_day: date,
+    first_seen_at: null,
+    real_date: date,
+    real_date_source: 'banco',
+  });
+  const income = mv(1, '2026-11-13', 1000, 'A', 'Traspaso De: Cliente Uno', 10);
+  const expense = mv(2, '2026-11-14', 200, 'C', 'Pago: Arriendo Oficina', 11);
+  const categories: Category[] = [
+    { id: 10, name: 'Ventas e ingresos', color: '#16a34a', system_key: null, sort: 1 },
+    { id: 11, name: 'Arriendo', color: '#9333ea', system_key: null, sort: 2 },
+  ];
+  const report: Report = {
+    params: { from: '2026-11-13', to: '2026-11-14' },
+    period: { from: '2026-11-13', to: '2026-11-14' },
+    accounts: [
+      {
+        accountId: 1,
+        name: 'Cuenta Uno',
+        number: '001',
+        opening: 0,
+        closing: 800,
+        income: 1000,
+        expenses: 200,
+        internalIn: 0,
+        internalOut: 0,
+        creditLimit: null,
+        creditAvailableOpening: null,
+        creditAvailableClosing: null,
+        creditDrawn: 0,
+        creditRepaid: 0,
+        availableOpening: 0,
+        availableClosing: 800,
+        coverageFrom: '2026-11-13',
+        coverageTo: '2026-11-14',
+        isCard: false,
+        cardDebtChange: 0,
+      },
+    ],
+    totals: {
+      opening: 0,
+      closing: 800,
+      income: 1000,
+      expenses: 200,
+      internalNet: 0,
+      hasCredit: false,
+      creditAvailableOpening: 0,
+      creditAvailableClosing: 0,
+      availableOpening: 0,
+      availableClosing: 800,
+      hasCards: false,
+      cardDebtChange: 0,
+    },
+    payroll: [],
+    uncategorizedCount: 0,
+    warnings: [],
+    note: null,
+  };
+  const balances: DailyBalances = {
+    from: '2026-11-13',
+    to: '2026-11-14',
+    accounts: [
+      {
+        accountId: 1,
+        name: 'Cuenta Uno',
+        hasCredit: false,
+        opening: { closing: 0, available: 0 },
+        days: [
+          { day: '2026-11-13', closing: 1000, available: 1000, cartolas: 1, lastSeenAt: null, lastImportedAt: null },
+          { day: '2026-11-14', closing: 800, available: 800, cartolas: 1, lastSeenAt: null, lastImportedAt: null },
+        ],
+      },
+    ],
+  };
+  const reply = (body: unknown) => ({ ok: true, status: 200, json: async () => body });
+
+  beforeEach(() => {
+    // jsdom no trae estos observadores, y la página los usa para la barra fija y para marcar la hoja visible.
+    const noop = class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    };
+    vi.stubGlobal('ResizeObserver', noop);
+    vi.stubGlobal('IntersectionObserver', noop);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (url.startsWith('/api/report')) return reply(report);
+        if (url.startsWith('/api/balances')) return reply(balances);
+        if (url.includes('direction=A')) return reply([income]);
+        if (url.includes('direction=C')) return reply([expense]);
+        if (url.startsWith('/api/movements')) return reply([income, expense]);
+        if (url === '/api/categories') return reply(categories);
+        if (url === '/api/accounts') return reply([{ id: 1, name: 'Cuenta Uno', kind: 'cuenta_corriente' }]);
+        return reply([]);
+      }),
+    );
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    localStorage.clear();
+  });
+
+  const openReport = async () => {
+    render(
+      <DataProvider>
+        <ReportPage params={{ from: '2026-11-13', to: '2026-11-14' }} />
+      </DataProvider>,
+    );
+    // El saldo de cada día llega después del resumen: el detalle aparece con él.
+    await screen.findByText('Detalle día a día');
+  };
+
+  it('abre en día a día, con dos hojas, y el toggle lleva a las entradas y los gastos por categoría', async () => {
+    await openReport();
+    expect(screen.getByRole('button', { name: 'Imprimir / PDF (2 hojas)' })).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: /^[12]Resumen|^[12]Movimientos/ }).map((b) => b.textContent)).toEqual(['1Resumen', '2Movimientos']);
+    // La vista día a día: el gráfico, la lista de saldos y el detalle con el saldo relativo.
+    expect(screen.getByRole('button', { name: 'Día a día' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByText('Detalle día a día')).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Resumen por categoría' })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Por categoría' }));
+    expect(await screen.findByRole('heading', { name: /^Entradas y gastos por categoría/ })).toBeInTheDocument();
+    expect(screen.queryByText('Detalle día a día')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Por categoría' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('por categoría: las entradas y los gastos juntos, cada categoría con lo suyo y el resumen al final', async () => {
+    await openReport();
+    fireEvent.click(screen.getByRole('button', { name: 'Por categoría' }));
+    await screen.findByRole('heading', { name: /^Entradas y gastos por categoría/ });
+
+    const detail = screen.getAllByRole('table')[0];
+    const rows = within(detail)
+      .getAllByRole('row')
+      .map((row) => [...row.querySelectorAll('th, td')].map((c) => (c.querySelector('.print-only') ?? c).textContent));
+    expect(rows[0]).toEqual(['Fecha', 'Cuenta', 'Detalle', 'Comentario', 'Categoría', 'Entró', 'Salió']);
+    // Primero la categoría que más mueve; cada una con su porcentaje del lado que mueve.
+    expect(rows.slice(1)).toEqual([
+      ['Ventas e ingresos · 1 mov. · 100% de lo que entró'],
+      ['13/11/2026', 'Cuenta Uno', 'Traspaso De: Cliente Uno', '', 'Ventas e ingresos', '$1.000', ''],
+      ['Subtotal Ventas e ingresos', '', '$1.000', ''],
+      ['Arriendo · 1 mov. · 100% de lo que salió'],
+      ['14/11/2026', 'Cuenta Uno', 'Pago: Arriendo Oficina', '', 'Arriendo', '', '$200'],
+      ['Subtotal Arriendo', '', '', '$200'],
+    ]);
+
+    const summary = within(screen.getByRole('heading', { name: 'Resumen por categoría' }).closest('section')!).getByRole('table');
+    expect(
+      within(summary)
+        .getAllByRole('row')
+        .map((row) => [...row.querySelectorAll('th, td')].map((c) => c.textContent)),
+    ).toEqual([
+      ['Categoría', 'Movimientos', 'Entró', 'Salió'],
+      ['Ventas e ingresos', '1', '$1.000', ''],
+      ['Arriendo', '1', '', '$200'],
+      ['Total · 2 movimientos', '', '$1.000', '$200'],
+    ]);
   });
 });
