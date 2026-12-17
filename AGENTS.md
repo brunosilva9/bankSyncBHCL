@@ -79,7 +79,9 @@ web/src/
                     # DayLedger (el detalle día a día: lo muestran igual el informe y el Diario),
                     # LabelInput, MovedBadge, RangePicker, RealDateSelect
   clipboard.ts      # copiar texto y tabla HTML (con respaldo por execCommand sin HTTPS) o una imagen al portapapeles
-  format.ts, payroll.ts, reportDetail.ts, seen.ts, balances.ts, chartImage.ts, ledgerImage.ts (+ sus .test.ts)
+  format.ts, payroll.ts, reportDetail.ts, seen.ts, balances.ts (+ sus .test.ts)
+  chartImage.ts     # las fotos (SVG a PNG): cardImage.ts son las piezas comunes (tarjeta, medir y cortar texto),
+                    # ledgerImage.ts el día a día y movementsImage.ts la lista de Movimientos (+ sus .test.ts)
 ```
 
 ## Convenciones
@@ -243,6 +245,19 @@ la primera casilla libre es la siguiente tarea.
 
 ### Hecho
 
+- **Foto de la lista de *Movimientos* y columna *Saldo* que se puede esconder.** Con la lista filtrada (buscar todo lo de
+      una persona) el usuario quería mandar eso mismo por chat, y el saldo ahí no tiene sentido: entremedio hay
+      movimientos que no están en la lista.
+      - *Copiar imagen* en la línea de totales (`movementsCardSvg` en `web/src/movementsImage.ts`, con
+        `movementsCardText` para el encabezado: lo que se buscó, el período y los filtros puestos). Una fila por
+        movimiento, con la nómina en una sola línea, como en pantalla; al pie, cuántos son y cuánto entró y salió.
+      - Tope de `MAX_ROWS` (150) filas: una imagen más alta no la dibuja el navegador (el lienzo tiene un máximo). Salen
+        las más recientes y el pie dice el total. Sobre 1.600 px de alto, el PNG se arma al 1× en vez del 2×.
+      - *Mostrar saldo* (`syncbanks.saldo` en `localStorage`) esconde la columna en la tabla y en la foto.
+      - `web/src/cardImage.ts`: lo que compartían las fotos y ahora usan las dos (`card`, `fit`, `measureText`,
+        `categoryOf`, `movedNote`, colores y medidas). `ledgerImage.ts` quedó solo con las dos tarjetas del día a día.
+      - Tests: `web/src/movementsImage.test.ts` y dos casos en `MovementsPage.test.tsx`.
+
 - **Revisión de seguridad.** Nada de esto era explotable de afuera (hay que tener sesión), pero cierra lo que estaba
       abierto.
       - **Entrada a la app** (`auth.ts`, `app.ts`): el login calcula scrypt aunque el usuario no exista
@@ -272,6 +287,24 @@ la primera casilla libre es la siguiente tarea.
         lugar). Solo donde el traspaso ya está hecho. Ojo: con eso, una `usuarios.db` perdida ya no se puede rearmar
         desde la base vieja; el respaldo (`npm run backup`) incluye las dos.
       - Tests en `server/test/security.test.ts` (10) y uno más en `users.test.ts`.
+
+- **La app se usa en el teléfono.** Faltaban todas las tablas menos las del informe: en pantalla angosta cada fila se
+      vuelve una tarjeta y cada celda lleva el nombre de su dato (`data-label`), que es el patrón que ya usaba el
+      informe. Ahora lo comparten `table.detail` (informe y *Diario*), `table.movements` (Movimientos y Nóminas) y
+      `table.stacked` (Trabajadores, Reglas, Usuarios, Historial de importaciones y *Por cuenta* del informe).
+      - En Movimientos y Nóminas, la casilla de seleccionar va sobre el detalle (arriba a la derecha), la descripción es
+        el título de la tarjeta (`detail-cell`), el monto se destaca (`amount-cell`), la celda vacía no ocupa una línea
+        (`td:empty`), los pagos de una nómina cuelgan con una línea al costado y la fecha real se ve como campo (en el
+        teléfono no hay «pasar el mouse»).
+      - Las barras de filtros se arman en dos columnas (cada select y la búsqueda ocupan media fila; las casillas, la
+        fila entera) y los cuatro atajos de rango quedan de dos en dos.
+      - En Configuración cada campo va a todo el ancho, *Eliminar cuenta* deja de estar pegado al borde derecho y la
+        lista de trabajadores no se queda con un scroll propio dentro de la página.
+      - `.table-wrap` deja de correrse a los lados donde las filas ya son tarjetas (`:has()`), y las rejillas
+        (`.grid2`, `.summary-grid`, `.category-list`) usan `minmax(min(Npx, 100%), 1fr)`: su pista mínima ya no empuja
+        la página a lo ancho en una pantalla de 320 px.
+      - Test en `web/src/pages/MovementsPage.test.tsx`: cada celda con su etiqueta, porque de eso depende que la
+        tarjeta diga qué es cada monto.
 
 - **El *Diario* es el detalle día a día, y el informe quedó en dos hojas.** Lo que mostraba el *Diario* (un día por
       fila con sus cartolas, el ✓ de si cuadraban y el estado del cierre, y la línea de tiempo del día abierto) no le
@@ -500,9 +533,6 @@ la primera casilla libre es la siguiente tarea.
 
 ## Sugerencias de interfaz (a evaluar, no son tareas comprometidas)
 
-- **Móvil en las tablas restantes.** Solo el informe tiene vista de tarjetas; faltan Movimientos
-  (`web/src/pages/MovementsPage.tsx`), Nóminas/Trabajadores (`web/src/pages/PayrollPage.tsx`) y las
-  tablas de Configuración (`web/src/pages/SettingsPage.tsx`). Reusar el patrón `data-label` del informe.
 - **Feedback y estados.** Hoy la carga es texto (`' · cargando…'`), no hay estados vacíos (la tabla de
   Movimientos queda solo con encabezados), las confirmaciones usan `confirm()` nativo
   (`SettingsPage.tsx`) y el acuse de guardado es inconsistente (solo «Guardado ✓» en cuentas). Un

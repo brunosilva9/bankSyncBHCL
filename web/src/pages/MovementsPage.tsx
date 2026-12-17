@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { api, fechaParam, qs, type Movement } from '../api';
+import { svgToPng } from '../chartImage';
 import { CategorySelect } from '../components/CategorySelect';
+import { CopyImageButton } from '../components/CopyImageButton';
 import { DatesSelect } from '../components/DatesSelect';
 import { LabelInput } from '../components/LabelInput';
 import { RangePicker } from '../components/RangePicker';
@@ -8,6 +10,7 @@ import { useFetch, useShared } from '../data';
 import { clp, presetRange, shortDate, type DateRange } from '../format';
 import { MovedBadge } from '../components/MovedBadge';
 import { RealDateSelect } from '../components/RealDateSelect';
+import { movementsCardSvg, movementsCardText } from '../movementsImage';
 import { groupPayroll } from '../payroll';
 import { navigate } from '../router';
 import { dayOf } from '../seen';
@@ -24,6 +27,34 @@ interface Suggestion {
 
 const counterpartyName = (m: Movement) => m.payee_name ?? m.counterparty;
 
+/** Si la tabla muestra el saldo que deja cada movimiento (al comienzo, sí): se recuerda en este navegador. */
+const SHOW_BALANCE_KEY = 'syncbanks.saldo';
+
+/**
+ * El saldo que deja cada movimiento solo se entiende con la lista completa: filtrada (por ejemplo, todo lo de una
+ * persona) salta de un movimiento a otro sin lo que pasó entremedio, así que se puede esconder.
+ */
+function useShowBalance(): [boolean, (show: boolean) => void] {
+  const [showBalance, setShowBalance] = useState(() => {
+    try {
+      return localStorage.getItem(SHOW_BALANCE_KEY) !== '0';
+    } catch {
+      return true;
+    }
+  });
+  return [
+    showBalance,
+    (show: boolean) => {
+      setShowBalance(show);
+      try {
+        localStorage.setItem(SHOW_BALANCE_KEY, show ? '1' : '0');
+      } catch {
+        // Sin almacenamiento (ventana privada): vale para esta visita.
+      }
+    },
+  ];
+}
+
 export function MovementsPage({ params }: { params: Record<string, string> }) {
   const { accounts, categories, reload: reloadShared, dates } = useShared();
   const range: DateRange = params.from && params.to ? { from: params.from, to: params.to } : presetRange('last30');
@@ -32,6 +63,7 @@ export function MovementsPage({ params }: { params: Record<string, string> }) {
 
   const { data, error, loading, refresh, setData } = useFetch<Movement[]>(`/api/movements${qs({ ...filters, fecha: fechaParam(dates) })}`);
   const [groupBatches, setGroupBatches] = useState(true);
+  const [showBalance, setShowBalance] = useShowBalance();
   const [open, setOpen] = useState<Set<string>>(new Set());
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [suggestion, setSuggestion] = useState<Suggestion | null>(null);
@@ -44,6 +76,18 @@ export function MovementsPage({ params }: { params: Record<string, string> }) {
       in: movements.filter((m) => m.direction === 'A').reduce((s, m) => s + m.amount, 0),
     }),
     [movements],
+  );
+
+  // La foto de la lista: los mismos filtros y las mismas columnas que la tabla (la cuenta, solo si hay más de una).
+  const photo = useMemo(
+    () => ({
+      ...movementsCardText({ params, range, accounts, categories, dates }),
+      multi: new Set(movements.map((m) => m.account_id)).size > 1,
+      categories,
+      dates,
+      showBalance,
+    }),
+    [params, range.from, range.to, accounts, categories, dates, movements, showBalance],
   );
 
   const patchLocal = (ids: number[], edit: Edit) =>
@@ -139,6 +183,10 @@ export function MovementsPage({ params }: { params: Record<string, string> }) {
           <input type="checkbox" checked={groupBatches} onChange={(e) => setGroupBatches(e.target.checked)} />
           Agrupar nómina
         </label>
+        <label className="check" title="El saldo que dejó cada movimiento. Con la lista filtrada no se explica con lo que se ve: entremedio hay movimientos que no están en la lista">
+          <input type="checkbox" checked={showBalance} onChange={(e) => setShowBalance(e.target.checked)} />
+          Mostrar saldo
+        </label>
         <label
           className="check"
           title="Los que ya aparecían en la cartola de un día anterior a su fecha: el banco pasa al día hábil siguiente lo que se hace de noche, en fin de semana o en feriado"
@@ -160,10 +208,23 @@ export function MovementsPage({ params }: { params: Record<string, string> }) {
         )}
       </div>
 
-      <p className="muted summary-line">
-        {movements.length} movimientos · Salió <span className="neg">{clp(totals.out)}</span> · Entró <span className="pos">{clp(totals.in)}</span>
-        {loading && ' · cargando…'}
-      </p>
+      <div className="summary-line">
+        <p className="muted">
+          {movements.length} movimientos · Salió <span className="neg">{clp(totals.out)}</span> · Entró <span className="pos">{clp(totals.in)}</span>
+          {loading && ' · cargando…'}
+        </p>
+        {/* La foto de la lista como quedó filtrada, para pegarla en un chat o un correo. */}
+        {movements.length > 0 && (
+          <CopyImageButton
+            filename={`${photo.title} ${range.from.split('-').reverse().join('-')} a ${range.to.split('-').reverse().join('-')}.png`.replace(/[\/:*?"<>|]/g, '')}
+            image={() => {
+              const { svg, width, height } = movementsCardSvg(rows, photo);
+              // Una lista larga da una imagen alta: al doble de resolución el navegador no la dibuja.
+              return svgToPng(svg, width, height, height > 1600 ? 1 : 2);
+            }}
+          />
+        )}
+      </div>
       {error && <p className="error">{error}</p>}
 
       {selected.size > 0 && (
@@ -185,7 +246,7 @@ export function MovementsPage({ params }: { params: Record<string, string> }) {
               <th>Descripción</th>
               <th className="num">Cargo</th>
               <th className="num">Abono</th>
-              <th className="num">Saldo</th>
+              {showBalance && <th className="num">Saldo</th>}
               <th>Comentario</th>
               <th>Categoría</th>
             </tr>
@@ -193,11 +254,19 @@ export function MovementsPage({ params }: { params: Record<string, string> }) {
           <tbody>
             {rows.map((r) =>
               r.type === 'single' ? (
-                <MovementRow key={r.m.id} m={r.m} selected={selected.has(r.m.id)} onSelect={(on) => toggleSelect([r.m.id], on)} onEdit={(e) => editOne(r.m, e)} />
+                <MovementRow
+                  key={r.m.id}
+                  m={r.m}
+                  showBalance={showBalance}
+                  selected={selected.has(r.m.id)}
+                  onSelect={(on) => toggleSelect([r.m.id], on)}
+                  onEdit={(e) => editOne(r.m, e)}
+                />
               ) : (
                 <BatchRows
                   key={r.key}
                   items={r.items}
+                  showBalance={showBalance}
                   label={r.batchesInDay > 1 ? `nómina ${r.batch} de ${r.batchesInDay}` : null}
                   open={open.has(r.key)}
                   onToggle={() =>
@@ -261,7 +330,7 @@ function SearchBox({ value, onSearch }: { value: string; onSearch: (q: string | 
 function Description({ m }: { m: Movement }) {
   const name = counterpartyName(m);
   return (
-    <td className="desc">
+    <td className="desc detail-cell">
       {name && m.kind !== 'other' ? (
         <>
           <span>{name}</span>
@@ -290,27 +359,51 @@ function Description({ m }: { m: Movement }) {
   );
 }
 
-function MovementRow({ m, selected, onSelect, onEdit, nested }: { m: Movement; selected: boolean; onSelect: (on: boolean) => void; onEdit: (e: Edit) => void; nested?: boolean }) {
+function MovementRow({
+  m,
+  showBalance,
+  selected,
+  onSelect,
+  onEdit,
+  nested,
+}: {
+  m: Movement;
+  showBalance: boolean;
+  selected: boolean;
+  onSelect: (on: boolean) => void;
+  onEdit: (e: Edit) => void;
+  nested?: boolean;
+}) {
   const { dates } = useShared();
   return (
     <tr className={`${m.system_key === 'internal' ? 'internal' : ''} ${nested ? 'nested' : ''}`}>
-      <td>
+      <td className="pick">
         <input type="checkbox" checked={selected} onChange={(e) => onSelect(e.target.checked)} aria-label="Seleccionar" />
       </td>
-      <td className="nowrap">
+      <td className="nowrap" data-label="Fecha">
         {/* Por fecha real, se puede elegir otro de los días en que pudo pasar. */}
         {dates === 'real' ? <RealDateSelect m={m} onChange={(realDate) => onEdit({ realDate })} /> : shortDate(dayOf(m, dates))}
         <MovedBadge items={[m]} />
       </td>
-      <td className="nowrap small">{m.account_name}</td>
+      <td className="nowrap small" data-label="Cuenta">
+        {m.account_name}
+      </td>
       <Description m={m} />
-      <td className="num neg">{m.direction === 'C' ? clp(m.amount) : ''}</td>
-      <td className="num pos">{m.direction === 'A' ? clp(m.amount) : ''}</td>
-      <td className="num muted small">{clp(m.balance_after)}</td>
-      <td>
+      <td className="num neg amount-cell" data-label="Cargo">
+        {m.direction === 'C' ? clp(m.amount) : ''}
+      </td>
+      <td className="num pos amount-cell" data-label="Abono">
+        {m.direction === 'A' ? clp(m.amount) : ''}
+      </td>
+      {showBalance && (
+        <td className="num muted small" data-label="Saldo">
+          {clp(m.balance_after)}
+        </td>
+      )}
+      <td data-label="Comentario">
         <LabelInput value={m.label ?? ''} fromRule={m.label_source === 'rule'} onCommit={(label) => onEdit({ label })} />
       </td>
-      <td>
+      <td data-label="Categoría">
         <CategorySelect value={m.category_id} source={m.category_source} onChange={(categoryId) => onEdit({ categoryId })} />
       </td>
     </tr>
@@ -319,6 +412,7 @@ function MovementRow({ m, selected, onSelect, onEdit, nested }: { m: Movement; s
 
 function BatchRows(props: {
   items: Movement[];
+  showBalance: boolean;
   label: string | null;
   open: boolean;
   onToggle: () => void;
@@ -340,32 +434,48 @@ function BatchRows(props: {
   return (
     <>
       <tr className="batch">
-        <td>
+        <td className="pick">
           <input type="checkbox" checked={allSelected} onChange={(e) => props.onSelect(ids, e.target.checked)} aria-label="Seleccionar nómina" />
         </td>
-        <td className="nowrap">
+        <td className="nowrap" data-label="Fecha">
           {dates === 'real' && sameDays ? <RealDateSelect m={first} onChange={(realDate) => props.onEditAll({ realDate })} /> : shortDate(dayOf(first, dates))}
           <MovedBadge items={items} />
         </td>
-        <td className="nowrap small">{first.account_name}</td>
-        <td className="desc">
+        <td className="nowrap small" data-label="Cuenta">
+          {first.account_name}
+        </td>
+        <td className="desc detail-cell">
           <button className="link" onClick={props.onToggle}>
             {open ? '▾' : '▸'} Nómina Pago Fácil · {items.length} pagos{props.label && ` · ${props.label}`}
           </button>
         </td>
-        <td className="num neg">{clp(total)}</td>
+        <td className="num neg amount-cell" data-label="Total">
+          {clp(total)}
+        </td>
         <td />
-        <td className="num muted small">{clp(first.balance_after)}</td>
-        <td>
+        {props.showBalance && (
+          <td className="num muted small" data-label="Saldo">
+            {clp(first.balance_after)}
+          </td>
+        )}
+        <td data-label="Comentario">
           <LabelInput value={labels.size === 1 ? (first.label ?? '') : ''} placeholder={labels.size > 1 ? '(varias)' : ''} onCommit={(label) => props.onEditAll({ label })} />
         </td>
-        <td>
+        <td data-label="Categoría">
           <CategorySelect value={categoryIds.size === 1 ? first.category_id : null} placeholder="(varias)" onChange={(categoryId) => props.onEditAll({ categoryId })} />
         </td>
       </tr>
       {open &&
         items.map((m) => (
-          <MovementRow key={m.id} m={m} nested selected={props.selected.has(m.id)} onSelect={(on) => props.onSelect([m.id], on)} onEdit={(e) => props.onEditOne(m, e)} />
+          <MovementRow
+            key={m.id}
+            m={m}
+            nested
+            showBalance={props.showBalance}
+            selected={props.selected.has(m.id)}
+            onSelect={(on) => props.onSelect([m.id], on)}
+            onEdit={(e) => props.onEditOne(m, e)}
+          />
         ))}
     </>
   );

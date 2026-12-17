@@ -37,7 +37,7 @@ export function CopyImageButton({ image, filename, label = 'Copiar imagen' }: { 
   };
 
   return (
-    <button type="button" className="link no-print" onClick={copy} title="Para pegar el gráfico en un chat o un correo" aria-live="polite">
+    <button type="button" className="link no-print" onClick={copy} title="Para pegar la imagen en un chat o un correo" aria-live="polite">
       {state === 'idle' ? label : LABELS[state]}
     </button>
   );

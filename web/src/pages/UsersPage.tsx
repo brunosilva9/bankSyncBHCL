@@ -29,7 +29,7 @@ export function UsersPage({ me }: { me: Me }) {
         {users?.length === 0 && <p className="muted">Todavía no tienes usuarios: créalos abajo.</p>}
         {!!users?.length && (
           <div className="table-wrap">
-            <table>
+            <table className="stacked">
               <thead>
                 <tr>
                   <th>Usuario</th>
@@ -91,12 +91,16 @@ function UserRow({ me, user, onChange }: { me: Me; user: ManagedUser; onChange: 
   return (
     <>
       <tr className={user.active ? undefined : 'inactive'}>
-        <td>
+        <td className="detail-cell">
           <strong>{user.username}</strong>
         </td>
-        <td className="num">{user.accounts}</td>
-        <td className="nowrap">{user.last_import ? shortDate(user.last_import.slice(0, 10)) : '—'}</td>
-        <td>{user.active ? 'Activo' : 'Desactivado'}</td>
+        <td className="num" data-label="Cuentas">
+          {user.accounts}
+        </td>
+        <td className="nowrap" data-label="Última importación">
+          {user.last_import ? shortDate(user.last_import.slice(0, 10)) : '—'}
+        </td>
+        <td data-label="Estado">{user.active ? 'Activo' : 'Desactivado'}</td>
         <td>
           <div className="user-actions">
             {viewing ? (

@@ -132,28 +132,32 @@ function BatchesTable(props: {
             const isOpen = open.has(b.items[0].id);
             return [
               <tr key={b.key} className="batch">
-                <td className="nowrap">
+                <td className="nowrap" data-label="Fecha">
                   {shortDate(b.date, true)}
                   <MovedBadge items={b.items} />
                 </td>
-                <td className="nowrap small">{b.accountName}</td>
-                <td>
+                <td className="nowrap small" data-label="Cuenta">
+                  {b.accountName}
+                </td>
+                <td className="detail-cell">
                   <button className="link" onClick={() => toggle(b.items[0].id)}>
                     {isOpen ? '▾' : '▸'} {b.batchesInDay > 1 ? `Nómina ${b.batch} de ${b.batchesInDay}` : 'Nómina'}
                   </button>
                 </td>
-                <td className="num">{b.items.length}</td>
-                <td className="num">
+                <td className="num" data-label="Pagos">
+                  {b.items.length}
+                </td>
+                <td className="num amount-cell" data-label="Total">
                   <strong>{clp(b.total)}</strong>
                 </td>
-                <td>
+                <td data-label="Categoría">
                   <CategorySelect
                     value={categories.size === 1 ? b.items[0].category_id : null}
                     placeholder={categories.size > 1 ? '(varias)' : undefined}
                     onChange={(categoryId) => props.onEdit(b, { categoryId })}
                   />
                 </td>
-                <td>
+                <td data-label="Comentario">
                   <LabelInput
                     value={labels.size === 1 ? (b.items[0].label ?? '') : ''}
                     placeholder={labels.size > 1 ? '(varias)' : ''}
@@ -181,12 +185,16 @@ function BatchesTable(props: {
                           )
                         )}
                       </td>
-                      <td className="nowrap small muted">{m.counterparty}</td>
-                      <td colSpan={2}>
+                      <td className="nowrap small muted" data-label="RUT">
+                        {m.counterparty}
+                      </td>
+                      <td colSpan={2} data-label="Nombre">
                         <PayeeName rut={m.counterparty ?? ''} name={m.payee_name} onSave={props.onSavePayee} />
                       </td>
-                      <td className="num">{clp(m.amount)}</td>
-                      <td colSpan={2} className="small muted">
+                      <td className="num amount-cell" data-label="Pago">
+                        {clp(m.amount)}
+                      </td>
+                      <td colSpan={2} className="small muted" data-label="Comentario">
                         {m.label}
                       </td>
                     </tr>
@@ -207,7 +215,7 @@ function WorkersTable({ workers, onSavePayee }: { workers: ReturnType<typeof sum
     <>
       <input type="search" placeholder="Buscar RUT o nombre" value={filter} onChange={(e) => setFilter(e.target.value)} />
       <div className="table-wrap">
-        <table>
+        <table className="stacked">
           <thead>
             <tr>
               <th>RUT</th>
@@ -221,16 +229,22 @@ function WorkersTable({ workers, onSavePayee }: { workers: ReturnType<typeof sum
           <tbody>
             {shown.map((w) => (
               <tr key={w.rut}>
-                <td className="nowrap">{w.rut}</td>
-                <td>
+                <td className="nowrap detail-cell">{w.rut}</td>
+                <td data-label="Nombre">
                   <PayeeName rut={w.rut} name={w.name} onSave={onSavePayee} />
                 </td>
-                <td className="num">{w.count}</td>
-                <td className="num">{w.batches}</td>
-                <td className="num">
+                <td className="num" data-label="Pagos">
+                  {w.count}
+                </td>
+                <td className="num" data-label="Nóminas">
+                  {w.batches}
+                </td>
+                <td className="num amount-cell" data-label="Total">
                   <strong>{clp(w.total)}</strong>
                 </td>
-                <td className="nowrap">{shortDate(w.lastDate)}</td>
+                <td className="nowrap" data-label="Último pago">
+                  {shortDate(w.lastDate)}
+                </td>
               </tr>
             ))}
           </tbody>

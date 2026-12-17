@@ -96,3 +96,93 @@ describe('MovementsPage: la búsqueda', () => {
     await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => url.includes('q=Proveedor'))).toBe(true));
   });
 });
+
+describe('MovementsPage: en el teléfono', () => {
+  const fetchMock = vi.fn(async (url: string) => ({
+    ok: true,
+    status: 200,
+    json: async () => (url.startsWith('/api/movements') ? [mv(1)] : url === '/api/categories' ? categories.slice(0, 2) : []),
+  }));
+  beforeEach(() => {
+    vi.stubGlobal('fetch', fetchMock);
+    history.replaceState(null, '', '#/movimientos');
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    fetchMock.mockClear();
+  });
+
+  /**
+   * En pantalla angosta cada fila se ve como una tarjeta y el nombre de cada dato sale de su data-label (ver
+   * styles.css): sin él, la tarjeta mostraría los montos y la fecha sin decir qué son.
+   */
+  it('cada celda lleva el nombre de su dato y la descripción es el título de la tarjeta', async () => {
+    render(
+      <DataProvider>
+        <MovementsPage params={{}} />
+      </DataProvider>,
+    );
+    const detail = await screen.findByText('Traspaso A: Proveedor 1');
+    const row = detail.closest('tr')!;
+    expect(row.querySelector('td.detail-cell')).toBe(detail.closest('td'));
+    expect([...row.querySelectorAll('td')].map((td) => td.getAttribute('data-label'))).toEqual([
+      null, // la casilla de seleccionar, que en la tarjeta va sobre el detalle
+      'Fecha',
+      'Cuenta',
+      null, // la descripción, que es el título
+      'Cargo',
+      'Abono',
+      'Saldo',
+      'Comentario',
+      'Categoría',
+    ]);
+  });
+});
+
+describe('MovementsPage: el saldo y la foto', () => {
+  const fetchMock = vi.fn(async (url: string) => ({
+    ok: true,
+    status: 200,
+    json: async () => (url.startsWith('/api/movements') ? [mv(1), mv(2)] : url === '/api/categories' ? categories.slice(0, 2) : []),
+  }));
+  beforeEach(() => {
+    vi.stubGlobal('fetch', fetchMock);
+    history.replaceState(null, '', '#/movimientos');
+    localStorage.clear();
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    fetchMock.mockClear();
+    localStorage.clear();
+  });
+
+  /**
+   * El saldo que dejó cada movimiento no se explica con una lista filtrada (por ejemplo, todo lo de una persona):
+   * entremedio hay movimientos que no están en la lista. Se puede esconder, y queda guardado en el navegador.
+   */
+  it('esconder el saldo saca la columna, y queda guardado', async () => {
+    render(
+      <DataProvider>
+        <MovementsPage params={{ q: 'Proveedor' }} />
+      </DataProvider>,
+    );
+    await screen.findByText('Traspaso A: Proveedor 1');
+    expect(screen.getByRole('columnheader', { name: 'Saldo' })).toBeInTheDocument();
+    expect(document.querySelectorAll('td[data-label="Saldo"]')).toHaveLength(2);
+
+    fireEvent.click(screen.getByLabelText('Mostrar saldo'));
+    expect(screen.queryByRole('columnheader', { name: 'Saldo' })).toBeNull();
+    expect(document.querySelectorAll('td[data-label="Saldo"]')).toHaveLength(0);
+    expect(localStorage.getItem('syncbanks.saldo')).toBe('0');
+  });
+
+  it('con movimientos a la vista se puede copiar la foto de la lista', async () => {
+    render(
+      <DataProvider>
+        <MovementsPage params={{ q: 'Proveedor' }} />
+      </DataProvider>,
+    );
+    await screen.findByText('Traspaso A: Proveedor 1');
+    expect(screen.getByRole('button', { name: 'Copiar imagen' })).toBeInTheDocument();
+  });
+});

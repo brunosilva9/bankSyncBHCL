@@ -447,7 +447,7 @@ main {
 }
 .grid2 {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(380px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(380px, 100%), 1fr));
   gap: 1rem;
 }
 .grid2 > .card {
@@ -920,18 +920,35 @@ table.detail .group-subtotal td {
     background: none;
   }
 }
-/* En móvil la tabla de detalle se vuelve tarjetas: una por movimiento. */
+/*
+ * En móvil las tablas se vuelven tarjetas: una por fila, con el nombre de cada dato como etiqueta (data-label en
+ * cada celda). Lo usan el informe (table.detail), Movimientos y Nóminas (table.movements) y las listas de
+ * Configuración, Usuarios e Importar (table.stacked); las reglas con .group-header y .group-subtotal son solo del
+ * informe, que agrupa por categoría.
+ */
 @media screen and (max-width: 640px) {
-  table.detail {
+  /* Donde las filas son tarjetas no hay nada que correr a los lados, y el scroll horizontal estorba al desplazarse
+     (las tablas que siguen siendo tablas en el teléfono conservan el suyo). */
+  .table-wrap:has(table.movements),
+  .table-wrap:has(table.stacked) {
+    overflow-x: visible;
+  }
+  table.detail,
+  table.movements,
+  table.stacked {
     background: none;
     border: none;
     border-radius: 0;
   }
-  table.detail thead {
+  table.detail thead,
+  table.movements thead,
+  table.stacked thead {
     display: none;
   }
   table.detail tbody,
-  table.detail tbody.category-group {
+  table.detail tbody.category-group,
+  table.movements tbody,
+  table.stacked tbody {
     display: block;
   }
   table.detail tbody.group-end {
@@ -966,7 +983,9 @@ table.detail .group-subtotal td {
     white-space: nowrap;
   }
   /* Cada movimiento es una tarjeta. */
-  table.detail tbody tr:not(.group-header) {
+  table.detail tbody tr:not(.group-header),
+  table.movements tbody tr,
+  table.stacked tbody tr {
     display: block;
     background: var(--surface);
     border: 1px solid var(--border);
@@ -997,7 +1016,9 @@ table.detail .group-subtotal td {
   table.detail tr.group-subtotal td:empty {
     display: none;
   }
-  table.detail tbody tr:not(.group-header) td {
+  table.detail tbody tr:not(.group-header) td,
+  table.movements tbody td,
+  table.stacked tbody td {
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -1006,7 +1027,9 @@ table.detail .group-subtotal td {
     border: none;
   }
   /* Cada dato lleva su nombre como etiqueta. */
-  table.detail tbody tr:not(.group-header) td::before {
+  table.detail tbody tr:not(.group-header) td::before,
+  table.movements tbody td::before,
+  table.stacked tbody td::before {
     content: attr(data-label);
     flex: none;
     font-size: 0.68rem;
@@ -1015,11 +1038,24 @@ table.detail .group-subtotal td {
     text-transform: uppercase;
     color: var(--muted);
   }
-  table.detail tbody tr:not(.group-header) td:not([data-label])::before {
+  table.detail tbody tr:not(.group-header) td:not([data-label])::before,
+  table.movements tbody td:not([data-label])::before,
+  table.stacked tbody td:not([data-label])::before {
     content: none;
   }
+  /* Dentro de una tarjeta de la página (las secciones .card), las filas necesitan otro fondo para notarse. */
+  .card table.stacked tbody tr {
+    background: var(--bg);
+  }
+  /* Una celda sin dato (el cargo de un abono, una columna vacía) no ocupa una línea. */
+  table.movements tbody td:empty,
+  table.stacked tbody td:empty {
+    display: none;
+  }
   /* El detalle es el título de la tarjeta. */
-  table.detail tbody tr:not(.group-header) td.detail-cell {
+  table.detail tbody tr:not(.group-header) td.detail-cell,
+  table.movements tbody td.detail-cell,
+  table.stacked tbody td.detail-cell {
     display: block;
     font-weight: 600;
     line-height: 1.35;
@@ -1028,19 +1064,29 @@ table.detail .group-subtotal td {
     border-bottom: 1px dashed var(--border);
   }
   /* El monto se destaca. */
-  table.detail tbody tr:not(.group-header) td.amount-cell {
+  table.detail tbody tr:not(.group-header) td.amount-cell,
+  table.movements tbody td.amount-cell,
+  table.stacked tbody td.amount-cell {
     font-size: 1.02rem;
     font-weight: 700;
     padding-top: 0.35rem;
   }
   /* Los controles editables ocupan el ancho que queda. */
   table.detail tbody tr:not(.group-header) td > span.no-print,
-  table.detail tbody tr:not(.group-header) td > select.category {
+  table.detail tbody tr:not(.group-header) td > select.category,
+  table.movements tbody td > span.no-print,
+  table.movements tbody td > select.category,
+  table.stacked tbody td > input,
+  table.stacked tbody td > span.no-print {
     flex: 1;
     min-width: 0;
   }
   table.detail tbody tr:not(.group-header) td .label-input,
-  table.detail tbody tr:not(.group-header) td select.category {
+  table.detail tbody tr:not(.group-header) td select.category,
+  table.movements tbody td .label-input,
+  table.movements tbody td select.category,
+  table.movements tbody td select.real-date,
+  table.stacked tbody td input {
     width: 100%;
     max-width: 100%;
   }
@@ -1065,6 +1111,45 @@ table.detail .group-subtotal td {
   }
   table.detail tfoot td:first-child {
     flex: 1;
+  }
+
+  /* ----- Movimientos y Nóminas: lo propio de sus tarjetas ----- */
+  /* La casilla de seleccionar va arriba a la derecha, sobre el detalle, y no como una línea más. */
+  table.movements tbody tr {
+    position: relative;
+  }
+  table.movements tbody td.pick {
+    position: absolute;
+    top: 0.5rem;
+    right: 0.6rem;
+    padding: 0;
+    justify-content: flex-end;
+  }
+  table.movements tbody td.pick + td,
+  table.movements tbody td.detail-cell {
+    padding-right: 1.75rem;
+  }
+  /* El select de categoría en escritorio es angosto; aquí ocupa el ancho de la tarjeta. */
+  table.movements select.category {
+    max-width: 100%;
+  }
+  /* La fecha real se ve como campo, no como texto: en el teléfono no hay "pasar el mouse". */
+  table.movements select.real-date {
+    margin-left: 0;
+    padding: 0.35rem 0.55rem;
+    border-color: var(--border);
+    background: var(--surface);
+  }
+  /* La nómina (su fila resumen) y los pagos que cuelgan de ella: una tarjeta tras otra, no sangradas. */
+  table.movements tbody tr.batch {
+    background: var(--info-bg);
+  }
+  table.movements tbody tr.nested {
+    border-left: 3px solid var(--accent);
+    margin-left: 0.75rem;
+  }
+  table.movements tr.nested td:nth-child(4) {
+    padding-left: 0;
   }
 }
 
@@ -1104,6 +1189,48 @@ table.compact tfoot td {
   display: flex;
   gap: 0.35rem;
   flex-wrap: wrap;
+}
+/*
+ * En móvil las barras de filtros se arman en una grilla de dos columnas: cada select y la búsqueda ocupan media
+ * fila (los nombres de cuenta y de categoría no caben en un cuarto de pantalla), y las casillas, la fila entera.
+ */
+@media (max-width: 640px) {
+  .toolbar,
+  .range {
+    gap: 0.5rem;
+  }
+  .toolbar > select,
+  .toolbar > form,
+  .toolbar > label:not(.check),
+  .range > label {
+    flex: 1 1 calc(50% - 0.5rem);
+    min-width: 0;
+  }
+  .toolbar > label:not(.check),
+  .range > label {
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+    font-size: 0.78rem;
+    color: var(--muted);
+  }
+  .toolbar > select,
+  .toolbar > form > input,
+  .toolbar > label:not(.check) > select,
+  .toolbar > label:not(.check) > input,
+  .range > label > input {
+    width: 100%;
+    min-width: 0;
+  }
+  .toolbar > label.check,
+  .toolbar > .range,
+  .toolbar > .presets {
+    flex: 1 1 100%;
+  }
+  /* Los atajos de rango, uno al lado del otro y todos del mismo ancho. */
+  .presets .chip {
+    flex: 1 1 calc(50% - 0.35rem);
+  }
 }
 .chip {
   border-radius: 999px;
@@ -1334,7 +1461,7 @@ label.check {
 }
 .credit-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
   gap: 0.75rem;
   margin-bottom: 0.75rem;
 }
@@ -1506,7 +1633,7 @@ table.movements select.category.rule {
 }
 .summary-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
   gap: 0.75rem;
 }
 .summary-grid > div {
@@ -1528,8 +1655,17 @@ table.movements select.category.rule {
   width: 100%;
   min-width: 200px;
 }
+/* Movimientos: la línea de totales, con Copiar imagen a la derecha. */
 .summary-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.25rem 1rem;
   margin: 0 0 0.5rem;
+}
+.summary-line > p {
+  margin: 0;
 }
 
 .bulkbar,
@@ -1655,7 +1791,7 @@ table.movements select.category.rule {
   padding: 0;
   margin: 0;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr));
   gap: 0.4rem 1rem;
 }
 .category-list li {
@@ -1667,6 +1803,37 @@ input[type='color'] {
   width: 2.2rem;
   height: 2rem;
   padding: 0.1rem;
+}
+@media (max-width: 640px) {
+  /* Cada campo en su propia línea y a todo el ancho: con dos por fila no se alcanza a leer ni a escribir. */
+  .settings .row {
+    align-items: stretch;
+  }
+  .settings .row > label,
+  .settings label.grow {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+  .settings .row > input,
+  .settings .row > select,
+  .settings .row > .category,
+  .settings .row > button:not(.link) {
+    flex: 1 1 100%;
+  }
+  /* Eliminar cuenta deja de ir pegado al borde derecho: ahí quedaría justo bajo Guardar. */
+  .account-form .account-remove {
+    margin-left: 0;
+    align-self: flex-start;
+    padding-top: 0.5rem;
+  }
+  .user-actions {
+    justify-content: flex-start;
+  }
+  /* La lista de trabajadores no se queda en una ventana con scroll propio dentro de la página. */
+  .table-wrap.tall {
+    max-height: none;
+    overflow-y: visible;
+  }
 }
 
 /* ----- Login ----- */

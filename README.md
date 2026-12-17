@@ -3,7 +3,7 @@
 Vista global de los movimientos de las cuentas de Banco de Chile: importa las cartolas `.txt`, categoriza y comenta cada movimiento, y genera un informe del tipo *"partimos el viernes con $X, entró $Y, salió $Z en esto, y quedamos con $W"*.
 
 - **Backend:** Node + Express + SQLite cifrado (SQLCipher vía `better-sqlite3-multiple-ciphers`).
-- **Frontend:** React + Vite.
+- **Frontend:** React + Vite. En el teléfono las tablas se ven como tarjetas, una por movimiento, con el nombre de cada dato.
 - **Tests:** Vitest en ambos.
 
 ## Puesta en marcha
@@ -62,6 +62,22 @@ Los saldos se reconstruyen hacia atrás desde la descarga más reciente (por hor
 Se puede categorizar y comentar directamente desde el informe (la hoja *Movimientos*, en sus dos vistas, y la sección *Nóminas* del *Resumen*, en pantalla; al imprimir no aparecen los controles de edición) y desde el *Diario*. En una nómina, el comentario y la categoría van a todos sus pagos; si sus pagos tienen comentarios distintos, el campo dice «(varias)».
 
 En la vista *Por categoría* van las entradas y los gastos juntos: primero lo que no tiene categoría, para asignarla rápido, y después las categorías, de la que más mueve a la que menos. Cada categoría tiene su cabecera arriba (con cuántos movimientos y qué porcentaje es de lo que entró o de lo que salió) y su subtotal abajo, y la vista cierra con un **resumen por categoría** con el total de lo que entró y de lo que salió (el total no se repite al pie de cada página). Al imprimir, la cabecera va siempre junto a sus primeros 4 movimientos: si no caben al final de la página, pasan juntos a la siguiente. Los avisos de cobertura de cartolas (por ejemplo, «la última cartola cargada llega hasta…») se ven en pantalla, pero no salen en el PDF.
+
+### La página Movimientos
+
+La lista de todos los movimientos del período, con filtros: cuenta, cargos o abonos, categoría, búsqueda por nombre,
+comentario o nota, sin traspasos internos y de línea, y solo los que el banco fechó después. Desde ahí se edita la
+categoría, el comentario y (con *Fechas: Reales*) la fecha de cada movimiento, y se pueden seleccionar varios para
+asignarles el mismo comentario o la misma categoría.
+
+- **Mostrar saldo** esconde la columna *Saldo*. El saldo que dejó cada movimiento solo se entiende con la lista
+  completa: filtrada —por ejemplo, todo lo de una persona— salta de un movimiento a otro sin lo que pasó entremedio.
+  La casilla se recuerda en el navegador.
+- **Copiar imagen** copia la lista como está, como una foto para pegar en un chat o un correo: el encabezado dice qué se
+  buscó, el período y los filtros puestos, y va una fila por movimiento (la nómina en una sola línea, como en pantalla)
+  con su fecha, su cuenta, su detalle, su comentario, su categoría, el cargo o el abono y, si la columna está a la
+  vista, el saldo. Al pie, cuántos movimientos son y cuánto entró y salió. Si son más de 150, la foto muestra los más
+  recientes y el pie dice el total. Si el navegador no deja copiar imágenes, se descarga.
 
 ### Las dos hojas del informe
 

@@ -177,7 +177,7 @@ export function ImportPage({ viewing = null }: { viewing?: string | null }) {
 
       <h2>Historial</h2>
       <div className="table-wrap">
-        <table>
+        <table className="stacked">
           <thead>
             <tr>
               <th>Importada</th>
@@ -192,23 +192,27 @@ export function ImportPage({ viewing = null }: { viewing?: string | null }) {
           <tbody>
             {(history.data ?? []).map((i) => (
               <tr key={i.id}>
-                <td className="nowrap">{i.imported_at.replace('T', ' ').slice(0, 16)}</td>
-                <td>{i.filename}</td>
-                <td>
+                <td className="nowrap" data-label="Importada">
+                  {i.imported_at.replace('T', ' ').slice(0, 16)}
+                </td>
+                <td className="detail-cell">{i.filename}</td>
+                <td data-label="Cuenta">
                   {i.account_name}
                   {i.kind === 'credit_line' && <small className="muted"> · línea de crédito</small>}
                   {i.kind === 'card' && <small className="muted"> · {i.statement_kind === 'consolidated' ? 'facturados' : 'por facturar'}</small>}
                   {i.kind === 'account' && i.statement_kind === 'consolidated' && <small className="muted"> · cartola N° {i.statement_number}</small>}
                   {i.kind === 'account' && i.statement_kind === 'provisional' && <small className="muted"> · en línea (provisoria)</small>}
                 </td>
-                <td className="nowrap">
+                <td className="nowrap" data-label="Período">
                   {i.from_date && shortDate(i.from_date)} – {i.to_date && shortDate(i.to_date)}
                 </td>
-                <td className="num">
+                <td className="num" data-label="Nuevos">
                   {i.inserted} / {i.movements_in_file}
                 </td>
-                <td className="num">{i.kind === 'card' ? '—' : clp(i.balance)}</td>
-                <td>{i.username ?? 'consola'}</td>
+                <td className="num" data-label="Saldo">
+                  {i.kind === 'card' ? '—' : clp(i.balance)}
+                </td>
+                <td data-label="Usuario">{i.username ?? 'consola'}</td>
               </tr>
             ))}
           </tbody>

@@ -342,7 +342,7 @@ export function SummarySheet({
         <section className="card">
           <h2>Por cuenta</h2>
           <div className="table-wrap">
-            <table>
+            <table className="stacked">
               <thead>
                 <tr>
                   <th>Cuenta</th>
@@ -359,16 +359,34 @@ export function SummarySheet({
               <tbody>
                 {report.accounts.map((a) => (
                   <tr key={a.accountId}>
-                    <td>{a.name}</td>
-                    <td className="num">{clp(t.hasCredit ? a.availableOpening : a.opening)}</td>
-                    <td className="num pos">{clp(a.income)}</td>
-                    <td className="num neg">{clp(a.expenses)}</td>
-                    <td className="num">{clpSigned(a.internalIn - a.internalOut)}</td>
-                    <td className={`num ${(a.closing ?? 0) < 0 ? 'neg' : ''}`}>{t.hasCredit ? clp(a.closing) : <strong>{clp(a.closing)}</strong>}</td>
-                    {t.hasCards && <td className="num">{a.isCard ? clpSigned(a.cardDebtChange) : ''}</td>}
-                    {t.hasCredit && <td className="num">{a.creditLimit !== null ? clp(a.creditAvailableClosing) : ''}</td>}
+                    <td className="detail-cell">{a.name}</td>
+                    <td className="num" data-label={t.hasCredit ? 'Disponible inicial' : 'Saldo inicial'}>
+                      {clp(t.hasCredit ? a.availableOpening : a.opening)}
+                    </td>
+                    <td className="num pos" data-label="Entró">
+                      {clp(a.income)}
+                    </td>
+                    <td className="num neg" data-label="Salió">
+                      {clp(a.expenses)}
+                    </td>
+                    <td className="num" data-label="Traspasos internos">
+                      {clpSigned(a.internalIn - a.internalOut)}
+                    </td>
+                    <td className={`num ${(a.closing ?? 0) < 0 ? 'neg' : ''}`} data-label="Saldo final">
+                      {t.hasCredit ? clp(a.closing) : <strong>{clp(a.closing)}</strong>}
+                    </td>
+                    {t.hasCards && (
+                      <td className="num" data-label="Deuda nueva en tarjeta">
+                        {a.isCard ? clpSigned(a.cardDebtChange) : ''}
+                      </td>
+                    )}
                     {t.hasCredit && (
-                      <td className="num">
+                      <td className="num" data-label="Línea disponible">
+                        {a.creditLimit !== null ? clp(a.creditAvailableClosing) : ''}
+                      </td>
+                    )}
+                    {t.hasCredit && (
+                      <td className="num" data-label="Disponible final">
                         <strong>{clp(a.availableClosing)}</strong>
                       </td>
                     )}

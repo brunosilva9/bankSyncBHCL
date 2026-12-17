@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { Category, Movement } from './api';
 import type { LedgerDay } from './balances';
+import type { Measure } from './cardImage';
 import { clp } from './format';
-import { balancesCardSvg, cardLines, dayCardSvg, type DayCardOptions, type Measure } from './ledgerImage';
+import { balancesCardSvg, cardLines, dayCardSvg, type DayCardOptions } from './ledgerImage';
 
 // Datos ficticios: el lunes 16 de noviembre de 2026, con dos cuentas.
 const mv = (id: number, account: 1 | 2, amount: number, direction: 'A' | 'C', description: string, extra: Partial<Movement> = {}): Movement => ({

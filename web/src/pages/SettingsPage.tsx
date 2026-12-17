@@ -244,11 +244,11 @@ function RulesSection() {
         Se aplican a los movimientos actuales y a los de próximas cartolas, salvo a los que editaste a mano. Las más nuevas tienen prioridad. También
         se crean desde Movimientos al cambiar la categoría o el comentario de uno.
       </p>
-      <table>
+      <table className="stacked">
         <tbody>
           {(rules ?? []).map((r) => (
             <tr key={r.id}>
-              <td>
+              <td className="detail-cell">
                 {r.match_type === 'counterparty' ? 'Contraparte es' : 'Descripción contiene'} <strong>«{r.pattern}»</strong>
                 {r.direction && <small className="muted"> ({r.direction === 'C' ? 'solo cargos' : 'solo abonos'})</small>}
               </td>
@@ -301,7 +301,7 @@ function PayeesSection() {
       </p>
       <input type="search" placeholder="Buscar RUT o nombre" value={filter} onChange={(e) => setFilter(e.target.value)} />
       <div className="table-wrap tall">
-        <table>
+        <table className="stacked">
           <thead>
             <tr>
               <th>RUT</th>
@@ -314,13 +314,19 @@ function PayeesSection() {
           <tbody>
             {shown.map((p) => (
               <tr key={p.rut}>
-                <td className="nowrap">{p.rut}</td>
-                <td>
+                <td className="nowrap detail-cell">{p.rut}</td>
+                <td data-label="Nombre">
                   <input defaultValue={p.name ?? ''} placeholder="Sin nombre" onBlur={(e) => e.target.value !== (p.name ?? '') && save(p.rut, e.target.value)} />
                 </td>
-                <td className="num">{p.count}</td>
-                <td className="num">{clp(p.total)}</td>
-                <td className="nowrap">{shortDate(p.last_date)}</td>
+                <td className="num" data-label="Pagos">
+                  {p.count}
+                </td>
+                <td className="num amount-cell" data-label="Total">
+                  {clp(p.total)}
+                </td>
+                <td className="nowrap" data-label="Último">
+                  {shortDate(p.last_date)}
+                </td>
               </tr>
             ))}
           </tbody>
