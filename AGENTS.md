@@ -144,7 +144,9 @@ Automatización (informes diarios, cierres, fecha real, ingesta): diseño y razo
 la primera casilla libre es la siguiente tarea.
 
 - [ ] **Fase 0 — Base para automatizar** (plan §4 y §5).
-  - [ ] Dependabot (o el aviso de `npm audit` en la CI): el `npm audit fix` de body-parser y qs ya se hizo.
+  - [ ] Dependabot (o el aviso de `npm audit` en la CI). Hoy `npm audit` no encuentra nada en la raíz, en la web ni
+        en las dependencias de producción del server (ver *Hecho*: revisión de seguridad); en las de desarrollo del
+        server quedan las de `exceljs`, que solo arma las planillas de prueba.
   - [ ] CI con GitHub Actions: `npm run typecheck`, `npm test` y `npm audit --omit=dev` en cada push.
   - [ ] Hora de descarga de las tarjetas (`parser/creditCard.ts`: la de BancoEstado ya se lee para
         `asOf`, pero sin la hora; CMR no la trae). Las cuentas ya la guardan (ver *Hecho*: fecha real).
@@ -219,13 +221,10 @@ la primera casilla libre es la siguiente tarea.
   - [ ] Aviso diario sin montos (correo o ntfy) con el enlace y el hash del cierre. PDF automático solo
         si hace falta (Chromium sin pantalla, en un servicio aparte).
 - [ ] **Fase 4 — Seguridad para operación desatendida** (plan §4). Va antes de abrir la ingesta.
-  - [ ] Login: calcular scrypt aunque el usuario no exista (`app.ts`: hoy la respuesta más rápida delata
-        qué usuarios existen); límite por usuario además de por IP; TOTP para administradores.
+  - [ ] TOTP (segundo factor) para administradores. Lo demás del login ya está (ver *Hecho*: revisión de seguridad).
   - [ ] `audit_log` en `usuarios.db`, solo agregar y sin montos: entradas, importaciones, cierres y
         vistas de un administrador a las cuentas de otro.
   - [ ] Respaldo automático fuera del servidor y una restauración de prueba al mes.
-  - [ ] Borrar las tablas `users` y `sessions` viejas de `data/syncbanks.db`, que guardan hashes de
-        contraseñas antiguas.
   - [ ] Rendimiento: `findInternalPairs` indexado por monto y `recategorize` solo sobre los días
         afectados.
 - [ ] **Fase 5 — Traer las cartolas solas** (plan §3.7).
@@ -243,6 +242,36 @@ la primera casilla libre es la siguiente tarea.
       comentario); faltan los de las demás páginas.
 
 ### Hecho
+
+- **Revisión de seguridad.** Nada de esto era explotable de afuera (hay que tener sesión), pero cierra lo que estaba
+      abierto.
+      - **Entrada a la app** (`auth.ts`, `app.ts`): el login calcula scrypt aunque el usuario no exista
+        (`hashOfNobody`), así la respuesta tarda lo mismo y no delata qué usuarios hay; además del límite de 10 intentos
+        por IP hay uno de 50 por usuario (quien prueba claves desde muchas IP ya no pasa libre, y 50 es alto para no
+        dejar afuera al dueño por un ataque); la tabla de intentos se poda sola; una cookie mal codificada ya no revienta
+        el pedido.
+      - **Cabeceras**: CSP escrita a mano (`useDefaults: false`), sin el `https:` que helmet deja en estilos y
+        tipografías, con `frame-ancestors 'none'` (y `X-Frame-Options: DENY`), `object-src 'none'` y `img-src 'self'
+        data:` (las fotos del informe son SVG dibujados en un `data:`). `Referrer-Policy: no-referrer` y
+        `Cache-Control: no-store` en toda la API: con la sesión cerrada, el botón «atrás» no muestra saldos.
+      - **Lo que llega por la ruta**: `idOf` exige un entero positivo (antes un id con letras llegaba como NaN a SQLite
+        y terminaba en «Error interno»), el `limit` de `/movements` se acota de verdad, el RUT de `/payees/:rut` tiene
+        que tener forma de RUT y el nombre de archivo mal codificado no voltea la importación.
+      - **Dependencias**: `exceljs` salía con 7 avisos (5 moderados y 2 altos, todos de su propio árbol: `unzipper`,
+        `archiver`, `glob`, `rimraf`). Los lectores de planillas pasaron a SheetJS (`xlsx`), que ya estaba en el
+        proyecto para los `.xls` y no tiene dependencias: `parser/bancoestado.ts` y el `loadXlsx` de `parser/detect.ts`
+        ahora leen con `XLSX.read` + `sheet_to_json` (valores, no el texto con que se muestran: un cargo negativo escrito
+        «(1.000)» tiene que seguir siendo -1000). `exceljs` quedó como dependencia de desarrollo, solo para *escribir*
+        las planillas de los tests, que así siguen probando la lectura de un archivo hecho por otra biblioteca.
+        `npm audit` ya no encuentra nada en la raíz, en la web ni en las dependencias de producción del server, y el
+        `Dockerfile` instala con `npm ci --omit=dev`. `npm run check:real -- comparar` dio igual en los 76 archivos
+        reales que ya se leían: mismo saldo, mismas fechas, mismo N° de cartola y la misma huella de los movimientos.
+      - **Despliegue** (`compose.yaml`): `no-new-privileges` en los dos servicios y `cap_drop: ALL` en la app.
+      - **Hashes antiguos**: `dropAdoptedUsers` (`store.ts`) borra las tablas `users` y `sessions` que quedaron en la
+        base de un usuario cuando sus usuarios pasaron a `usuarios.db` (guardaban hashes de contraseñas en un segundo
+        lugar). Solo donde el traspaso ya está hecho. Ojo: con eso, una `usuarios.db` perdida ya no se puede rearmar
+        desde la base vieja; el respaldo (`npm run backup`) incluye las dos.
+      - Tests en `server/test/security.test.ts` (10) y uno más en `users.test.ts`.
 
 - **El *Diario* es el detalle día a día, y el informe quedó en dos hojas.** Lo que mostraba el *Diario* (un día por
       fila con sus cartolas, el ✓ de si cuadraban y el estado del cierre, y la línea de tiempo del día abierto) no le

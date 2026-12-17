@@ -203,6 +203,8 @@ describe('base de antes de las cuentas por usuario', () => {
     expect(imports[0].username).toBe('dueno');
 
     const data = store.data('syncbanks.db');
+    // Las tablas de antes no se quedan con los hashes de las contraseñas en un segundo lugar.
+    expect(data.prepare("SELECT name FROM sqlite_master WHERE name IN ('users', 'sessions')").all()).toEqual([]);
     expect(data.prepare('PRAGMA foreign_key_list(report_notes)').all()).toEqual([]);
     expect(data.prepare('SELECT text, user_id FROM report_notes').all()).toEqual([{ text: 'Nota de antes', user_id: 7 }]);
 
@@ -217,5 +219,7 @@ describe('base de antes de las cuentas por usuario', () => {
     // Volver a abrir no vuelve a copiar usuarios.
     store.close();
     expect(openStore(legacyPath, KEY).auth.prepare('SELECT COUNT(*) AS n FROM users').get()).toEqual({ n: 2 });
-  });
+    // Con el resto de los tests en paralelo no alcanza con los 5 s por defecto: son tres bases cifradas abiertas
+    // (cada una deriva su clave) y cuatro contraseñas con scrypt.
+  }, 20_000);
 });

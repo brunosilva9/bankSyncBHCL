@@ -9,7 +9,8 @@ FROM node:24-slim
 WORKDIR /app/server
 ENV NODE_ENV=production
 COPY server/package*.json ./
-RUN npm ci
+# Sin las dependencias de desarrollo: en el servidor no corren los tests, y así la imagen no lleva nada que no use.
+RUN npm ci --omit=dev
 COPY server/ ./
 COPY --from=web /app/web/dist /app/web/dist
 # data/: bases cifradas. backups/: lo que deja "npm run backup" (path.dirname(DB_PATH)/../backups).

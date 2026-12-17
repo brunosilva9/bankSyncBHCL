@@ -10,7 +10,6 @@
 //                    movimientos de cuenta corriente, línea de crédito; tarjeta: por facturar*
 //   Banco Falabella  .xls de cuenta corriente y de línea de crédito; tarjeta CMR facturada* y por facturar*
 
-import ExcelJS from 'exceljs';
 import * as XLSX from 'xlsx';
 import { isCreditLineCartola } from '../domain/creditLine.js';
 import { decodeCartola, parseCartola } from './cartola.js';
@@ -67,36 +66,31 @@ export interface Workbook {
   creator: string | null;
 }
 
-function cellText(v: ExcelJS.CellValue): string {
+function cellText(v: unknown): string {
   if (v === null || v === undefined) return '';
   if (v instanceof Date) return v.toISOString().slice(0, 10);
-  if (typeof v === 'object') {
-    if ('richText' in v) return v.richText.map((t) => t.text).join('');
-    if ('text' in v) return String(v.text);
-    if ('result' in v) return cellText(v.result as ExcelJS.CellValue);
-    return '';
-  }
   return String(v).trim();
 }
 
+/**
+ * Un .xlsx con el valor de cada celda (cellDates: las fechas quedan como fecha, no como el número de Excel). De una
+ * celda combinada solo trae valor la principal, que es justo lo que se quiere. Es async porque antes se leía con una
+ * biblioteca que sí lo era, y así no cambian los llamadores.
+ */
 async function loadXlsx(bytes: Uint8Array): Promise<Workbook | null> {
-  const wb = new ExcelJS.Workbook();
+  let wb: XLSX.WorkBook;
   try {
-    await wb.xlsx.load(Buffer.from(bytes) as unknown as ExcelJS.Buffer);
+    wb = XLSX.read(bytes, { type: 'buffer', cellDates: true });
   } catch {
     return null;
   }
-  const sheets = wb.worksheets.map((ws) => {
-    const rows: string[][] = [];
-    ws.eachRow({ includeEmpty: true }, (row, n) => {
-      const cells: string[] = [];
-      // En una celda combinada ExcelJS repite el valor en todas sus celdas: solo cuenta la principal.
-      row.eachCell({ includeEmpty: true }, (cell, c) => (cells[c - 1] = cell.isMerged && cell.master !== cell ? '' : cellText(cell.value)));
-      rows[n - 1] = Array.from(cells, (c) => c ?? '');
-    });
-    return { name: ws.name, rows: Array.from(rows, (r) => r ?? []) };
-  });
-  return { kind: 'xlsx', sheets, creator: wb.creator || null };
+  const sheets = wb.SheetNames.map((name) => ({
+    name,
+    rows: (XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, raw: true, defval: '', blankrows: true }) as unknown[][]).map((r) =>
+      Array.from(r ?? [], cellText),
+    ),
+  }));
+  return { kind: 'xlsx', sheets, creator: wb.Props?.Author || null };
 }
 
 function loadXls(bytes: Uint8Array): Workbook | null {

@@ -4,6 +4,11 @@ services:
   app:
     build: .
     restart: unless-stopped
+    # Node no necesita permisos del sistema: ni los de root ni ganarlos a mitad de camino.
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
     env_file: .env
     environment:
       NODE_ENV: production
@@ -20,6 +25,9 @@ services:
   caddy:
     image: caddy:2
     restart: unless-stopped
+    # Caddy sí necesita abrir los puertos 80 y 443, pero tampoco tiene por qué ganar permisos nuevos.
+    security_opt:
+      - no-new-privileges:true
     ports:
       - '80:80'
       - '443:443'

@@ -59,6 +59,16 @@ function str(v: unknown, field: string, { optional = false, max = 200 } = {}): s
   return v.trim();
 }
 
+/**
+ * Un id que viene en la ruta o en un filtro. Tiene que ser un entero positivo: con basura ("abc") SQLite recibiría
+ * NaN y el pedido terminaría en "Error interno", en vez de decir que el enlace está mal armado.
+ */
+function idOf(v: unknown): number {
+  const n = Number(v);
+  if (!Number.isInteger(n) || n <= 0) throw bad('Identificador inválido');
+  return n;
+}
+
 function intOrNull(v: unknown, field: string): number | null {
   if (v === null) return null;
   if (typeof v !== 'number' || !Number.isInteger(v)) throw bad(`${field} inválido`);
@@ -93,31 +103,72 @@ export function createApp(store: Store, opts: AppOptions) {
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', opts.trustProxy ?? 'loopback');
-  app.use(helmet());
+  app.use(
+    helmet({
+      // La página solo carga lo suyo: nada de scripts, estilos ni tipografías de otros sitios, y nadie la puede
+      // meter en un iframe. 'unsafe-inline' en los estilos es por los que React pone en el elemento; data: en las
+      // imágenes, porque las fotos del informe se arman como SVG y se dibujan desde un data: (ver chartImage.ts).
+      contentSecurityPolicy: {
+        useDefaults: false,
+        directives: {
+          'default-src': ["'self'"],
+          'base-uri': ["'self'"],
+          'connect-src': ["'self'"],
+          'font-src': ["'self'"],
+          'form-action': ["'self'"],
+          'frame-ancestors': ["'none'"],
+          'img-src': ["'self'", 'data:'],
+          'object-src': ["'none'"],
+          'script-src': ["'self'"],
+          'script-src-attr': ["'none'"],
+          'style-src': ["'self'", "'unsafe-inline'"],
+          'upgrade-insecure-requests': [],
+        },
+      },
+      // Lo mismo que frame-ancestors, para los navegadores que todavía no entienden la CSP.
+      xFrameOptions: { action: 'deny' },
+      // Que un enlace a otro sitio no lleve la dirección de la app (el informe no tiene enlaces afuera, pero igual).
+      referrerPolicy: { policy: 'no-referrer' },
+    }),
+  );
   app.use(express.json({ limit: '1mb' }));
 
   // Protección CSRF: además de la cookie SameSite=Strict, toda escritura debe venir con este header,
   // que un formulario de otro sitio no puede enviar.
   app.use('/api', (req, res, next) => {
+    // Saldos y movimientos no se guardan en el caché del navegador ni en el de un proxy: con la sesión cerrada, el
+    // botón "atrás" no tiene que mostrarlos.
+    res.set('Cache-Control', 'no-store');
     if (req.method !== 'GET' && req.get('x-requested-with') !== 'syncbanks') return res.status(403).json({ error: 'Solicitud rechazada' });
     next();
   });
 
   // ---------- Autenticación ----------
   const limiter = loginLimiter();
+  // Por usuario el tope es más alto: frena a quien prueba claves del mismo usuario desde muchas IP, sin que baste
+  // con unos pocos intentos para dejar afuera a su dueño.
+  const perUser = loginLimiter(50);
   const findUser = db.prepare('SELECT id, username, password_hash FROM users WHERE username = ? AND active = 1');
 
   app.post('/api/auth/login', (req, res) => {
     const ip = req.ip ?? 'unknown';
-    if (limiter.blocked(ip)) return res.status(429).json({ error: 'Demasiados intentos. Espera 15 minutos.' });
-    const username = String(req.body?.username ?? '').trim().toLowerCase();
-    const password = String(req.body?.password ?? '');
+    const username = String(req.body?.username ?? '')
+      .trim()
+      .toLowerCase()
+      .slice(0, 40);
+    const password = String(req.body?.password ?? '').slice(0, 1000);
+    if (limiter.blocked(ip) || perUser.blocked(username)) return res.status(429).json({ error: 'Demasiados intentos. Espera 15 minutos.' });
     const user = findUser.get(username) as { id: number; username: string; password_hash: string } | undefined;
-    if (!user || !verifyPassword(password, user.password_hash)) {
+    // Se calcula siempre, antes de mirar si el usuario existe: scrypt corre igual para un usuario que no está, así la
+    // respuesta tarda lo mismo y no delata cuáles existen (ver auth.ts).
+    const ok = verifyPassword(password, user?.password_hash);
+    if (!user || !ok) {
       limiter.fail(ip);
+      perUser.fail(username);
       return res.status(401).json({ error: 'Usuario o contraseña incorrectos' });
     }
     limiter.reset(ip);
+    perUser.reset(username);
     const { token, expires } = createSession(db, user.id, opts.sessionDays);
     res.cookie(SESSION_COOKIE, token, { httpOnly: true, sameSite: 'strict', secure: opts.production, expires, path: '/' });
     res.json({ username: user.username });
@@ -193,7 +244,7 @@ function adminRoutes(store: Store) {
 
   const findOwn = db.prepare('SELECT id, username, active FROM users WHERE id = ? AND admin_id = ?');
   const ownUser = (id: unknown, adminId: number) => {
-    const u = findOwn.get(Number(id), adminId) as { id: number; username: string; active: number } | undefined;
+    const u = findOwn.get(idOf(id), adminId) as { id: number; username: string; active: number } | undefined;
     if (!u) throw new HttpError(404, 'Usuario no encontrado');
     return u;
   };
@@ -272,6 +323,16 @@ export const IMPORT_ANYWAY_HEADER = 'x-import-anyway';
  * bajado es la hora de la descarga, que la cartola de Banco de Chile no trae.
  */
 export const FILE_MODIFIED_HEADER = 'x-file-modified';
+/** Nombre del archivo que manda el navegador. Mal codificado (p. ej. "%zz") no revienta el pedido: es solo una etiqueta. */
+function decodeFilename(v: string | undefined): string {
+  if (!v) return 'cartola.txt';
+  try {
+    return decodeURIComponent(v).slice(0, 200);
+  } catch {
+    return v.slice(0, 200);
+  }
+}
+
 const fileModifiedOf = (v: string | undefined) => {
   const ms = Number(v);
   return Number.isSafeInteger(ms) && ms > Date.UTC(2000, 0, 1) ? ms : null;
@@ -297,7 +358,7 @@ function dataRoutes(db: DB, { usernameOf, accountElsewhere, closingHour }: DataC
   });
 
   api.patch('/accounts/:id', (req, res) => {
-    const id = Number(req.params.id);
+    const id = idOf(req.params.id);
     const name = str(req.body.name, 'nombre');
     const rut = str(req.body.rut, 'RUT', { optional: true, max: 20 }) ?? null;
     const aliases = str(req.body.aliases, 'alias', { optional: true, max: 2000 }) ?? '';
@@ -326,7 +387,7 @@ function dataRoutes(db: DB, { usernameOf, accountElsewhere, closingHour }: DataC
   // Borra la cuenta con sus movimientos e importaciones (p. ej. cartolas importadas al usuario equivocado).
   // Categorías, reglas y nombres de trabajadores son del usuario, no de la cuenta, y se quedan.
   api.delete('/accounts/:id', (req, res) => {
-    const id = Number(req.params.id);
+    const id = idOf(req.params.id);
     const movements = db.transaction(() => {
       if (!db.prepare('SELECT 1 FROM accounts WHERE id = ?').get(id)) throw new HttpError(404, 'Cuenta no encontrada');
       const n = db.prepare('DELETE FROM movements WHERE account_id = ?').run(id).changes;
@@ -361,15 +422,16 @@ function dataRoutes(db: DB, { usernameOf, accountElsewhere, closingHour }: DataC
   api.patch('/categories/:id', (req, res) => {
     const name = str(req.body.name, 'nombre', { max: 60 });
     const color = str(req.body.color, 'color', { max: 20 });
-    db.prepare('UPDATE categories SET name = ?, color = ? WHERE id = ?').run(name, color, Number(req.params.id));
+    db.prepare('UPDATE categories SET name = ?, color = ? WHERE id = ?').run(name, color, idOf(req.params.id));
     res.json({ ok: true });
   });
 
   api.delete('/categories/:id', (req, res) => {
-    const cat = db.prepare('SELECT system_key FROM categories WHERE id = ?').get(Number(req.params.id)) as { system_key: string | null } | undefined;
+    const categoryId = idOf(req.params.id);
+    const cat = db.prepare('SELECT system_key FROM categories WHERE id = ?').get(categoryId) as { system_key: string | null } | undefined;
     if (!cat) throw new HttpError(404, 'Categoría no encontrada');
     if (cat.system_key) throw bad('Esta categoría la usa el sistema y no se puede borrar');
-    db.prepare('DELETE FROM categories WHERE id = ?').run(Number(req.params.id));
+    db.prepare('DELETE FROM categories WHERE id = ?').run(categoryId);
     db.prepare("UPDATE movements SET category_source = NULL WHERE category_id IS NULL AND category_source = 'manual'").run();
     recategorize(db);
     res.json({ ok: true });
@@ -387,12 +449,12 @@ function dataRoutes(db: DB, { usernameOf, accountElsewhere, closingHour }: DataC
     const DAY = dayColumn(datesOf(q.fecha), 'm');
     if (q.from && DATE.test(q.from)) add(`${DAY} >= ?`, q.from);
     if (q.to && DATE.test(q.to)) add(`${DAY} <= ?`, q.to);
-    if (q.accountId) add('m.account_id = ?', Number(q.accountId));
+    if (q.accountId) add('m.account_id = ?', idOf(q.accountId));
     if (q.direction === 'C' || q.direction === 'A') add('m.direction = ?', q.direction);
     if (q.kind) add('m.kind = ?', q.kind);
-    if (q.batch) add('m.payroll_batch = ?', Number(q.batch));
+    if (q.batch) add('m.payroll_batch = ?', idOf(q.batch));
     if (q.categoryId === 'none') add('m.category_id IS NULL');
-    else if (q.categoryId) add('m.category_id = ?', Number(q.categoryId));
+    else if (q.categoryId) add('m.category_id = ?', idOf(q.categoryId));
     if (q.label) add('m.label = ? COLLATE NOCASE', q.label);
     if (q.categoryKey) add('c.system_key = ?', q.categoryKey);
     // Los que el banco fechó después de su fecha real (de noche, en fin de semana o feriado; ver domain/seen.ts).
@@ -406,7 +468,8 @@ function dataRoutes(db: DB, { usernameOf, accountElsewhere, closingHour }: DataC
       const like = `%${q.q}%`;
       add('(m.description LIKE ? OR m.label LIKE ? OR m.note LIKE ? OR p.name LIKE ? OR m.counterparty LIKE ?)', like, like, like, like, like);
     }
-    const limit = Math.min(Number(q.limit ?? 2000), 5000);
+    const asked = Number(q.limit ?? 2000);
+    const limit = Number.isFinite(asked) ? Math.min(Math.max(Math.trunc(asked), 1), 5000) : 2000;
     const sql = `
       SELECT m.id, m.account_id, a.name AS account_name, m.date, m.seq, m.amount, m.direction, m.description, m.doc_number,
              m.kind, m.counterparty, p.name AS payee_name, m.category_id, m.category_source, m.label, m.label_source,
@@ -460,7 +523,7 @@ function dataRoutes(db: DB, { usernameOf, accountElsewhere, closingHour }: DataC
   }
 
   api.patch('/movements/:id', (req, res) => {
-    const id = Number(req.params.id);
+    const id = idOf(req.params.id);
     if (!db.prepare('SELECT 1 FROM movements WHERE id = ?').get(id)) throw new HttpError(404, 'Movimiento no encontrado');
     db.transaction(() => applyEdit(id, req.body))();
     // Volver a "automático" o borrar un comentario manual deja que las reglas vuelvan a actuar.
@@ -471,7 +534,7 @@ function dataRoutes(db: DB, { usernameOf, accountElsewhere, closingHour }: DataC
   // Separar nóminas: la cartola no dice dónde termina una nómina y empieza otra si se cargaron seguidas.
   // El usuario marca el último pago de una nómina y los de abajo pasan a la siguiente.
   api.post('/movements/:id/payroll-split', (req, res) => {
-    const id = Number(req.params.id);
+    const id = idOf(req.params.id);
     if (typeof req.body.split !== 'boolean') throw bad('split inválido');
     const m = db.prepare('SELECT account_id, kind FROM movements WHERE id = ?').get(id) as { account_id: number; kind: string } | undefined;
     if (!m) throw new HttpError(404, 'Movimiento no encontrado');
@@ -530,7 +593,7 @@ function dataRoutes(db: DB, { usernameOf, accountElsewhere, closingHour }: DataC
   });
 
   api.delete('/rules/:id', (req, res) => {
-    db.prepare('DELETE FROM rules WHERE id = ?').run(Number(req.params.id));
+    db.prepare('DELETE FROM rules WHERE id = ?').run(idOf(req.params.id));
     recategorize(db);
     res.json({ ok: true });
   });
@@ -549,7 +612,9 @@ function dataRoutes(db: DB, { usernameOf, accountElsewhere, closingHour }: DataC
   });
 
   api.put('/payees/:rut', (req, res) => {
-    const rut = String(req.params.rut);
+    // El RUT viene de la cartola: dígitos, puntos, guion y el dígito verificador. Nada más entra a la tabla.
+    const rut = str(req.params.rut, 'RUT', { max: 20 })!;
+    if (!/^[0-9.kK-]+$/.test(rut)) throw bad('RUT inválido');
     const name = str(req.body.name, 'nombre', { optional: true, max: 100 });
     if (name) db.prepare('INSERT INTO payees (rut, name) VALUES (?, ?) ON CONFLICT(rut) DO UPDATE SET name = excluded.name').run(rut, name);
     else db.prepare('DELETE FROM payees WHERE rut = ?').run(rut);
@@ -559,7 +624,7 @@ function dataRoutes(db: DB, { usernameOf, accountElsewhere, closingHour }: DataC
   // ---------- Importación ----------
   api.post('/imports', express.raw({ type: 'application/octet-stream', limit: '5mb' }), async (req: AuthedRequest, res) => {
     if (!Buffer.isBuffer(req.body) || req.body.length === 0) throw bad('Archivo vacío');
-    const filename = decodeURIComponent(req.get('x-filename') ?? 'cartola.txt').slice(0, 200);
+    const filename = decodeFilename(req.get('x-filename'));
     let parsed;
     try {
       parsed = await parseStatementFile(req.body);

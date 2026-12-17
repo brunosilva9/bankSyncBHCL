@@ -219,8 +219,9 @@ Las bases que vienen de antes de los usuarios se adaptan solas al iniciar: sus u
 ## Seguridad
 
 - Base de datos cifrada en disco (SQLCipher, AES-256). Sin `DB_KEY` el archivo no se puede leer.
-- Login con contraseña (scrypt), sesión en cookie `HttpOnly` + `SameSite=Strict` (+ `Secure` en producción), con un límite de intentos fallidos.
+- Login con contraseña (scrypt), sesión en cookie `HttpOnly` + `SameSite=Strict` (+ `Secure` en producción). Los intentos fallidos se limitan por dirección (10 cada 15 minutos) y por usuario (50), y un usuario que no existe tarda lo mismo que uno que sí: la app no dice cuáles existen.
 - Toda escritura exige el header `x-requested-with: syncbanks`, como protección CSRF.
+- La página solo carga lo suyo (CSP propia: ni scripts, ni estilos, ni tipografías de otros sitios), nadie la puede meter en un iframe y la API va con `Cache-Control: no-store`: con la sesión cerrada, el botón «atrás» no muestra saldos.
 - Cada usuario tiene su propia base cifrada: una consulta no puede mezclar cuentas de dos usuarios. Un administrador solo ve las de los usuarios que él creó.
 - Las cartolas (`*.txt`, `*.xls`), la base (`data/`) y el `.env` están en `.gitignore`. **Nunca se suben datos reales al repositorio**: los tests usan datos ficticios.
 

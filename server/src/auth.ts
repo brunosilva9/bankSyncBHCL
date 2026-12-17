@@ -15,8 +15,17 @@ export function hashPassword(password: string): string {
   return `scrypt$${SCRYPT.N}$${SCRYPT.r}$${SCRYPT.p}$${salt.toString('base64')}$${hash.toString('base64')}`;
 }
 
-export function verifyPassword(password: string, stored: string): boolean {
-  const [scheme, N, r, p, salt, hash] = stored.split('$');
+/**
+ * Hash de un usuario que no existe: se calcula una sola vez, con los mismos parámetros que los de verdad. Si el
+ * usuario no existe se compara contra él, así el intento tarda lo mismo y la respuesta no delata qué usuarios hay.
+ */
+let absentHash: string | null = null;
+const hashOfNobody = () => (absentHash ??= hashPassword(crypto.randomBytes(32).toString('base64url')));
+
+/** stored null (el usuario no existe) igual calcula scrypt y devuelve false: ver hashOfNobody. */
+export function verifyPassword(password: string, stored: string | null | undefined): boolean {
+  const target = stored ?? hashOfNobody();
+  const [scheme, N, r, p, salt, hash] = target.split('$');
   if (scheme !== 'scrypt') return false;
   const expected = Buffer.from(hash, 'base64');
   const actual = crypto.scryptSync(password, Buffer.from(salt, 'base64'), expected.length, {
@@ -25,7 +34,7 @@ export function verifyPassword(password: string, stored: string): boolean {
     p: Number(p),
     maxmem: SCRYPT.maxmem,
   });
-  return crypto.timingSafeEqual(expected, actual);
+  return crypto.timingSafeEqual(expected, actual) && stored != null;
 }
 
 const USERNAME = /^[a-z0-9._-]{3,40}$/;
@@ -107,7 +116,14 @@ export function readCookie(req: Request, name: string): string | null {
   const header = req.headers.cookie ?? '';
   for (const part of header.split(';')) {
     const [k, ...v] = part.trim().split('=');
-    if (k === name) return decodeURIComponent(v.join('='));
+    if (k === name) {
+      // Una cookie mal escrita (p. ej. "%zz") no tiene que reventar el pedido: no es un token válido y basta ignorarla.
+      try {
+        return decodeURIComponent(v.join('='));
+      } catch {
+        return null;
+      }
+    }
   }
   return null;
 }
@@ -150,26 +166,38 @@ export function requireAuth(db: DB) {
   };
 }
 
-/** Limita intentos de login fallidos por IP (en memoria; suficiente para un solo servidor). */
+/**
+ * Limita intentos de login fallidos por clave (en memoria; suficiente para un solo servidor). Se usa dos veces: por
+ * IP, que es lo que frena a quien prueba claves desde un lugar, y por usuario, con un tope más alto, que es lo que
+ * frena a quien prueba el mismo usuario desde muchas IP. Un login correcto borra la cuenta de esa IP y de ese usuario.
+ */
 export function loginLimiter(maxFailures = 10, windowMs = 15 * 60_000) {
   const failures = new Map<string, { count: number; since: number }>();
+  /** Que la tabla no crezca sin límite si alguien prueba desde miles de IP distintas. */
+  const prune = () => {
+    if (failures.size < 5000) return;
+    const now = Date.now();
+    for (const [key, f] of failures) if (now - f.since > windowMs) failures.delete(key);
+  };
   return {
-    blocked(ip: string) {
-      const f = failures.get(ip);
+    blocked(key: string) {
+      const f = failures.get(key);
       if (!f) return false;
       if (Date.now() - f.since > windowMs) {
-        failures.delete(ip);
+        failures.delete(key);
         return false;
       }
       return f.count >= maxFailures;
     },
-    fail(ip: string) {
-      const f = failures.get(ip);
-      if (!f || Date.now() - f.since > windowMs) failures.set(ip, { count: 1, since: Date.now() });
-      else f.count++;
+    fail(key: string) {
+      const f = failures.get(key);
+      if (!f || Date.now() - f.since > windowMs) {
+        prune();
+        failures.set(key, { count: 1, since: Date.now() });
+      } else f.count++;
     },
-    reset(ip: string) {
-      failures.delete(ip);
+    reset(key: string) {
+      failures.delete(key);
     },
   };
 }
